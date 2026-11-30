@@ -449,7 +449,7 @@ function render(){if(!D||D.erro)return;info();const a=D.abas[A],s=$('sit').value
  $('lista').innerHTML='<div style="font-size:13px;color:#555;margin-bottom:8px">'+L.length+' de '+a.linhas.length+' linhas'+(base?'':' · '+(a.conferido?'anúncios conferidos no site em '+dt(a.conferido)+' ('+a.linhas.filter(l=>l.noSite===false).length+' não encontrados, em vermelho)':'anúncios ainda não conferidos no site'))+' · altere Preço/Promoção para simular a margem; 💾 grava</div><table><tr><th></th>'+th('Código','sku','l')+th('Produto','nome','l')+'<th>Qtd</th>'+(base?'':'<th>Peso</th>')+th('Custo','custo')+th('Data do custo','custoEm')+
  (base?'':blocoTh('Preço','preco')+blocoTh('Promoção','promo'))+'</tr>'+
  LV.map((l,j)=>'<tr'+(l.noSite===false?' style="background:#ffebee" title="Não encontrado no site ('+esc(a.aba)+')"':'')+'><td><span class="ed" style="color:#c62828" title="Excluir este item da aba" onclick="excluir(\\''+esc(l.sku)+'\\')">🗑</span></td><td class="l">'+esc(l.sku)+'<span class="ed" title="Trocar o código (todas as abas), ex.: para o código do '+D.erp+'" onclick="trocarCod(\\''+esc(l.sku)+'\\')">✎</span><br><small>linha '+l.linha+(l.skuPlanilha?' · na planilha: '+esc(l.skuPlanilha):'')+'</small></td><td class="l">'+esc(l.nome)+(l.novo?' <small style="color:#2e7d32">· incluído no painel</small>':'')+'</td><td>'+l.qtd+'</td>'+(base?'':'<td>'+(pw(l)!=null?String(pw(l)).replace('.',',')+' kg':'—')+'<span class="ed" title="Alterar o peso (vale para todas as abas)" onclick="editPeso(\\''+esc(l.sku)+'\\','+(pw(l)??0)+')">✎</span></td>')+'<td>'+brl(l.custo)+'<span class="ed" title="Alterar o custo (grava no painel e no '+D.erp+')" onclick="editarCusto(\\''+esc(l.sku)+'\\','+(l.custo??l.custoErp??0)+','+(l.kit?1:0)+','+l.qtd+')">✎</span>'+(l.situacao==='diferente'?'<br><small class="sem" title="O custo no '+D.erp+' está diferente do painel">'+D.erp+' '+brl(l.custoErp)+'</small><span class="ed" title="Usar o custo do '+D.erp+' neste item" onclick="igualar(\\''+esc(l.sku)+'\\','+l.custoErp+')">usar</span>':'')+(/sem custo no/.test(l.situacao||'')?'<br><small class="sem">sem custo no '+D.erp+'</small>':'')+(l.kit?'<br><small>kit</small>':'')+'</td>'+'<td title="Lançado por '+esc(l.custoPor||'')+'">'+dd(l.custoEm)+'<span class="inf" title="Quem lançou e histórico do custo" onclick="hist(\\''+esc(l.sku)+'\\')">ⓘ</span></td>'+
- (base?'':'<td>'+inp(j,'preco',l.preco)+(l.semRegra?'<br><small class="sem">'+esc(l.semRegra)+'</small>':'')+(a.tipo==='tiktok'&&l.p&&l.p.afiliado?'<br><small>afiliado '+Math.round(l.p.afiliado*100)+'% na promoção</small>':'')+((a.tipo==='ml'||a.tipo==='amazon')&&l.p&&l.p.com?'<br><small title="'+esc(l.p.comFonte||'comissão do item')+'">comissão '+(l.p.com*100).toFixed(1).replace('.',',')+'%</small>':'')+'</td>'+blocoCols(l,a.tipo,l.preco,false).map((h,k)=>'<td id="b_'+j+'_preco_'+k+'">'+h+'</td>').join('')+'<td>'+brl(l.precoMeta)+'</td><td>'+inp(j,'promo',l.promo)+'</td>'+blocoCols(l,a.tipo,l.promo,true).map((h,k)=>'<td id="b_'+j+'_promo_'+k+'">'+h+'</td>').join('')+'<td>'+brl(l.precoMetaPromo)+'</td>')+'</tr>').join('')+'</table>';}
+ (base?'':'<td>'+inp(j,'preco',l.preco)+siteTag(l)+(l.semRegra?'<br><small class="sem">'+esc(l.semRegra)+'</small>':'')+(a.tipo==='tiktok'&&l.p&&l.p.afiliado?'<br><small>afiliado '+Math.round(l.p.afiliado*100)+'% na promoção</small>':'')+((a.tipo==='ml'||a.tipo==='amazon')&&l.p&&l.p.com?'<br><small title="'+esc(l.p.comFonte||'comissão do item')+'">comissão '+(l.p.com*100).toFixed(1).replace('.',',')+'%</small>':'')+'</td>'+blocoCols(l,a.tipo,l.preco,false).map((h,k)=>'<td id="b_'+j+'_preco_'+k+'">'+h+'</td>').join('')+'<td>'+brl(l.precoMeta)+'</td><td>'+inp(j,'promo',l.promo)+'</td>'+blocoCols(l,a.tipo,l.promo,true).map((h,k)=>'<td id="b_'+j+'_promo_'+k+'">'+h+'</td>').join('')+'<td>'+brl(l.precoMetaPromo)+'</td>')+'</tr>').join('')+'</table>';}
 async function atualizarErp(){const b=$('aterp'),e=$('emp').value;b.disabled=true;b.textContent='Atualizando custos…';
  await fetch('/precificacao/atualizar-erp?emp='+e,{method:'POST'});
  let st;for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,3000));st=await fetch('/precificacao/atualizar-erp?emp='+e).then(r=>r.json());if(!st.rodando)break;}
@@ -467,6 +467,7 @@ async function editarCusto(sku,atual,kit,qtd){const v=prompt('Novo custo de '+sk
  avisoTurbo(r.turbo);const aba=A;D=await (await fetch('/precificacao/dados?emp='+$('emp').value)).json();A=aba;render();}
 async function igualarTodos(){const m={};D.abas.forEach(a=>a.linhas.forEach(l=>{if(l.situacao==='diferente'&&l.custoErp>0)m[l.sku]=l.custoErp;}));const lista=Object.entries(m).map(([sku,custo])=>({sku,custo}));
  if(!lista.length)return alert('Nenhum custo diferente do ERP.');if(!confirm('Trocar o Custo de '+lista.length+' códigos pelo custo do '+D.erp+' (todas as abas desta empresa)?'))return;salvarPainel(lista);}
+function siteTag(l){if(!l.precoSiteEm)return '';if(!(l.sites||[]).length)return '<br><small class="sem" title="Conferido em '+dd(l.precoSiteEm)+'">não está no site</small>';const t=l.sites.map(x=>x.onde+(x.tipo?' ('+(x.tipo==='gold_pro'?'Premium':x.tipo==='gold_special'?'Clássico':x.tipo)+')':'')+': '+brl(x.cheio)+(x.promo?' → '+brl(x.promo):'')+(x.status?' · '+x.status:'')).join('\n');return '<br><small title="Preço do site em '+dd(l.precoSiteEm)+'\n'+esc(t)+'">site'+(l.sites.length>1?' ('+l.sites.length+' anúncios)':'')+'</small>';}
 async function trocarCod(sku){const v=prompt('Novo código para '+sku+' (vale para todas as abas desta empresa; use o código do '+D.erp+'):',sku);if(v==null||!v.trim()||v.trim()===sku)return;
  const r=await fetch('/precificacao/codigo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({emp:$('emp').value,de:sku,para:v.trim()})}).then(r=>r.json());if(r.erro)return alert(r.erro);
  const aba=A;D=await (await fetch('/precificacao/dados?emp='+$('emp').value)).json();A=aba;render();}
@@ -749,6 +750,8 @@ function conferirSites(idx) {
   const z = v => K(v).replace(/^0+(?=.)/, ''), D = ms => new Promise(r => setTimeout(r, ms));
   (async () => {
     const achados = {};   // tipo → Set de códigos encontrados no site (ou null = não deu para conferir)
+    const precos = {};    // tipo → código → [{ onde, tipo, cheio, promo }]  (preço real do site)
+    const addP = (t, s, o) => { if (!s || !(o.cheio > 0)) return; ((precos[t] ||= {})[z(s)] ||= []).push(o); };
     const comML = {};     // código → {com, mlb, tipo}
     // Mercado Livre
     if (_ml) try {
@@ -757,10 +760,11 @@ function conferirSites(idx) {
       for (const status of ['active', 'paused']) { let scroll = null;
         for (let k = 0; k < 200; k++) { const r = await _ml(idx, `/users/${uid}/items/search`, { status, limit: 100, search_type: 'scan', ...(scroll ? { scroll_id: scroll } : {}) });
           (r.results || []).forEach(x => ids.add(x)); scroll = r.scroll_id; if (!(r.results || []).length) break; } }
-      const L = [...ids], cats = {}, S = new Set();
+      const L = [...ids], cats = {}, S = new Set(), mlItens = [];
       for (let i = 0; i < L.length; i += 20) {
-        const R = await _ml(idx, '/items', { ids: L.slice(i, i + 20).join(','), attributes: 'id,category_id,listing_type_id,attributes,variations,seller_custom_field' });
+        const R = await _ml(idx, '/items', { ids: L.slice(i, i + 20).join(','), attributes: 'id,category_id,listing_type_id,attributes,variations,seller_custom_field,price,original_price,status' });
         for (const w of Array.isArray(R) ? R : [R]) { const x = w.body || w; if (!x?.id) continue;
+          mlItens.push(x);
           const skus = [(x.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name, x.seller_custom_field, ...(x.variations || []).map(v => (v.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name || v.seller_custom_field)].filter(Boolean);
           for (const s of skus) { S.add(z(s)); cats[x.category_id] = 1; if (!comML[z(s)] || x.listing_type_id === 'gold_special') comML[z(s)] = { cat: x.category_id, mlb: x.id }; } }
         st.canais.ml = S.size;
@@ -772,6 +776,17 @@ function conferirSites(idx) {
         const pf = x?.sale_fee_details?.percentage_fee; if (pf > 0) pct[cat + '|' + tipo] = pf / 100; } catch (e) {} await D(120); }
       for (const v of Object.values(comML)) { v.classico = pct[v.cat + '|gold_special'] ?? null; v.premium = pct[v.cat + '|gold_pro'] ?? null; }
       achados.ml = S;
+      // preço real: preço cheio e preço com promoção (o que o cliente paga) de cada anúncio
+      st.fase = 'Mercado Livre: preços';
+      for (const x of mlItens) {
+        let cheio = x.original_price || x.price, promo = x.original_price ? x.price : null;
+        if (x.status === 'active') { try { const sp = await _ml(idx, `/items/${x.id}/sale_price`, { context: 'channel_marketplace' });
+          if (sp?.amount > 0) { cheio = sp.regular_amount || cheio; promo = sp.amount < cheio - 0.005 ? sp.amount : null; } } catch (e) {} await D(80); }
+        const tipo = x.listing_type_id, skuI = (x.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name || x.seller_custom_field;
+        const vars = (x.variations || []).map(v => ({ s: (v.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name || v.seller_custom_field, p: v.price }));
+        if (vars.some(v => v.s)) for (const v of vars) addP('ml', v.s || skuI, { onde: x.id, tipo, cheio: r2(cheio), promo: promo ? r2(promo) : null, status: x.status });
+        else addP('ml', skuI, { onde: x.id, tipo, cheio: r2(cheio), promo: promo ? r2(promo) : null, status: x.status });
+      }
       // tabela de frete/custo operacional da conta (peso × faixa de preço), direto do ML
       st.fase = 'Mercado Livre: tabela de frete';
       const T = { faixas: ML_FRETE_PADRAO.faixas, pesos: ML_FRETE_PADRAO.pesos, tab: [] };
@@ -785,8 +800,14 @@ function conferirSites(idx) {
     try { st.fase = 'Amazon';
       const amazon = require('./amazon'), ch = Object.keys(amazon.LOJAS).find(k => amazon.LOJAS[k].ml === idx);
       if (ch) { const A = amazon.loja(ch); if (A.configurada()) { const seller = await A.sellerId('B07HGLN8R5'), S = new Set(); let tok = null;
-        for (let pg = 0; pg < 400; pg++) { const q = { marketplaceIds: A.MARKETPLACE_BR, includedData: 'summaries', pageSize: 20 }; if (tok) q.pageToken = tok;
-          const d = await A.get('/listings/2021-08-01/items/' + encodeURIComponent(seller), q); (d.items || []).forEach(it => S.add(z(it.sku))); tok = d.pagination?.nextToken; if (!tok) break; await D(250); }
+        for (let pg = 0; pg < 400; pg++) { const q = { marketplaceIds: A.MARKETPLACE_BR, includedData: 'summaries,offers,attributes', pageSize: 20 }; if (tok) q.pageToken = tok;
+          const d = await A.get('/listings/2021-08-01/items/' + encodeURIComponent(seller), q);
+          for (const it of d.items || []) { S.add(z(it.sku));
+            const of = (it.offers || []).find(o => o.offerType === 'B2C') || (it.offers || [])[0];
+            const po = (it.attributes?.purchasable_offer || [])[0] || {}, cheio = +(of?.price?.amount ?? po.our_price?.[0]?.schedule?.[0]?.value_with_tax) || null;
+            const dc = po.discounted_price?.[0]?.schedule?.[0], agora = Date.now();
+            const promo = dc && +dc.value_with_tax > 0 && (!dc.start_at || Date.parse(dc.start_at) <= agora) && (!dc.end_at || Date.parse(dc.end_at) >= agora) && +dc.value_with_tax < cheio ? +dc.value_with_tax : null;
+            addP('amazon', it.sku, { onde: it.summaries?.[0]?.asin || it.sku, cheio, promo, status: (it.summaries?.[0]?.status || []).join(',') }); } tok = d.pagination?.nextToken; if (!tok) break; await D(250); }
         achados.amazon = S; st.canais.amazon = S.size; } }
     } catch (e) { st.erroAmazon = e.message; }
     // Shopee
@@ -797,14 +818,17 @@ function conferirSites(idx) {
           ids.push(...(d.response?.item || []).map(i => i.item_id)); if (!d.response?.has_next_page) break; offset = d.response.next_offset; }
         for (let i = 0; i < ids.length; i += 50) { const d = await SP.shopeeGet('/api/v2/product/get_item_base_info', { item_id_list: ids.slice(i, i + 50).join(',') });
           for (const it of d.response?.item_list || []) { if (it.item_sku) S.add(z(it.item_sku));
-            if (it.has_model) { const m = await SP.shopeeGet('/api/v2/product/get_model_list', { item_id: it.item_id }); (m.response?.model || []).forEach(x => x.model_sku && S.add(z(x.model_sku))); } } }
+            const pr = p => { const x = (p || [])[0] || {}; const cheio = +x.original_price || null, atual = +x.current_price || null; return { cheio, promo: atual && cheio && atual < cheio - 0.005 ? atual : null }; };
+            if (it.has_model) { const m = await SP.shopeeGet('/api/v2/product/get_model_list', { item_id: it.item_id }); (m.response?.model || []).forEach(x => { if (!x.model_sku) return; S.add(z(x.model_sku)); addP('shopee', x.model_sku, { onde: it.item_id, ...pr(x.price_info), status: it.item_status }); }); }
+            else addP('shopee', it.item_sku, { onde: it.item_id, ...pr(it.price_info), status: it.item_status }); } }
         achados.shopee = S; st.canais.shopee = S.size; }
     } catch (e) { st.erroShopee = e.message; }
     // SHEIN (catálogo que o painel já mantém)
     try { st.fase = 'SHEIN';
       const shein = require('./shein'), ch = Object.keys(shein.LOJAS).find(k => ({ zagodini: 0, mae: 1, lufe: 2 })[k] === idx);
       if (ch) { let C = shein.catCache(ch); if (!C.ts || Date.now() - C.ts > 864e5) { try { await shein.catalogo(ch); C = shein.catCache(ch); } catch (e) {} }
-        const S = new Set(Object.values(C.skus || {}).map(v => z(v.sku)).filter(Boolean)); if (S.size) { achados.shein = S; st.canais.shein = S.size; } }
+        const S = new Set(Object.values(C.skus || {}).map(v => z(v.sku)).filter(Boolean)); if (S.size) { achados.shein = S; st.canais.shein = S.size; }
+        for (const v of Object.values(C.skus || {})) { const cheio = v.base || v.preco; addP('shein', v.sku, { onde: v.spu, cheio, promo: v.especial && v.especial < cheio - 0.005 ? v.especial : null, status: v.inativo ? 'inativo' : 'ativo' }); } }
     } catch (e) { st.erroShein = e.message; }
     // grava: linha vermelha quando o código não está no site; comissão do ML pela categoria do anúncio
     st.fase = 'gravando';
@@ -813,7 +837,16 @@ function conferirSites(idx) {
     for (const A of F.abas) { if (A.tipo === 'base') continue; const S = achados[A.tipo]; if (!S) { A.conferido = null; continue; }
       A.conferido = agora;
       for (const L of A.linhas) { const ok = !!(S.has(z(L.sku)) || (L.skuPlanilha && S.has(z(L.skuPlanilha)))); L.noSite = ok;
-        if (A.tipo === 'ml') { const c = comML[z(L.sku)], v = c && (/premium/i.test(A.aba) ? c.premium : c.classico); if (v) L.p = { ...(L.p || {}), com: v, comPromo: v, comFonte: 'ML ' + (/premium/i.test(A.aba) ? 'Premium' : 'Clássico') + ' — categoria ' + c.cat + ' (' + c.mlb + ')' }; } } }
+        if (A.tipo === 'ml') { const c = comML[z(L.sku)], v = c && (/premium/i.test(A.aba) ? c.premium : c.classico); if (v) L.p = { ...(L.p || {}), com: v, comPromo: v, comFonte: 'ML ' + (/premium/i.test(A.aba) ? 'Premium' : 'Clássico') + ' — categoria ' + c.cat + ' (' + c.mlb + ')' }; }
+        // preço = o do site (a planilha não vale mais); vários anúncios do mesmo código: o de menor preço (pior margem)
+        const P = precos[A.tipo]; if (!P) continue;
+        let lst = P[z(L.sku)] || (L.skuPlanilha && P[z(L.skuPlanilha)]) || [];
+        if (A.tipo === 'ml' && lst.length) { const t = /premium/i.test(A.aba) ? 'gold_pro' : /cl[aá]ssico/i.test(A.aba) ? 'gold_special' : null; const so = t ? lst.filter(x => x.tipo === t) : lst; lst = so.length || !t ? so : []; }
+        if (L.precoPlanilha === undefined) { L.precoPlanilha = L.preco ?? null; L.promoPlanilha = L.promo ?? null; }
+        if (!lst.length) { L.preco = null; L.promo = null; L.sites = []; }
+        else { const ef = x => x.promo || x.cheio; const at = lst.filter(x => !/paused|inativo|UNLIST|INACTIVE/i.test(x.status || '')); const b = [...(at.length ? at : lst)].sort((a, c) => ef(a) - ef(c))[0];
+          L.preco = b.cheio; L.promo = b.promo; L.sites = lst.slice(0, 12).map(x => ({ onde: x.onde, tipo: x.tipo, cheio: x.cheio, promo: x.promo, status: x.status })); }
+        L.precoSiteEm = agora; L.lucro = L.lucroPromo = L.margem = L.margemPromo = null; } }
     fs.writeFileSync(arq(idx), JSON.stringify(F)); delete _cache[idx];
   })().catch(e => { st.erro = e.message; }).finally(() => { st.rodando = false; st.fim = new Date().toISOString(); st.fase = ''; });
   return st;
@@ -895,7 +928,7 @@ function rotas(app, deps = {}) {
   let _mtLeg = 0; const leg = () => { try { const m = [0, 1].map(i => { try { return fs.statSync(arq(i)).mtimeMs; } catch (e) { return 0; } }).join('|'); if (m !== _mtLeg) { _mtLeg = m; exportarLegado(); } } catch (e) { console.warn('[precificacao] legado', e.message); } };
   setTimeout(leg, 5000); setInterval(leg, 10 * 60e3);
   // conferência diária com os sites (madrugada): uma empresa de cada vez
-  setInterval(() => { const h = new Date().getUTCHours(); if (h !== 7) return; for (const i of [0, 1, 2]) if (!_site[i] || Date.now() - new Date(_site[i].inicio).getTime() > 20 * 3600e3) { conferirSites(i); break; } }, 15 * 60e3);
+  setInterval(() => { const h = new Date().getUTCHours(); if (![2, 9, 15, 20].includes(h)) return; if ([0, 1, 2].some(i => _site[i]?.rodando)) return; for (const i of [0, 1, 2]) if (!_site[i] || Date.now() - new Date(_site[i].inicio).getTime() > 4 * 3600e3) { conferirSites(i); break; } }, 10 * 60e3);   // preços dos sites 4x por dia
   const admin = req => !require('./auth').ativo() || !!req.usuario?.admin;
   app.get('/precificacao', (req, res) => res.send(pagina(admin(req))));
   app.get('/precificacao/dados', async (req, res) => {
