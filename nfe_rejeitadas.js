@@ -113,7 +113,7 @@ async function corrigir(p, por) {
   try {
     const c = bling.client(p.idx);
     const nf = (await breq(c, 'get', '/nfe/' + p.id)).data?.data;
-    if (Number(nf?.situacao) !== 4) { reg.situacao = 'não está mais rejeitada (' + (SIT[nf?.situacao] || nf?.situacao) + ')'; S.hist.unshift(reg); salvar(); return reg; }
+    if (![1, 4].includes(Number(nf?.situacao))) { reg.situacao = 'não está mais pendente/rejeitada (' + (SIT[nf?.situacao] || nf?.situacao) + ')'; S.hist.unshift(reg); salvar(); return reg; }
     const d = await diagnosticar(nf);
     if (!d.novo) { reg.situacao = 'sem problema de endereço — rejeição por outro motivo (ver no Bling)'; S.hist.unshift(reg); salvar(); return reg; }
     reg.problemas = d.problemas; reg.antes = d.antes; reg.novo = d.novo;
@@ -193,7 +193,14 @@ async function pendentes({ minIdade = 20 * 60e3, por } = {}) {
           if (d.novo) { const r = await corrigir({ emp: E.id, empresa: E.nome, idx: E.idx, id: x.id, numero: x.numero, cliente: reg.cliente }, por); res.push({ ...reg, situacao: 'rejeitada → corrigida: ' + r.situacao, ok: r.ok }); continue; }
         }
         reg.situacao = SIT[n?.situacao] || ('situação ' + n?.situacao); reg.ok = [5, 6, 7].includes(Number(n?.situacao));
-      } catch (e) { reg.situacao = 'erro'; reg.erro = erroTxt(e); }
+      } catch (e) {
+        reg.situacao = 'erro'; reg.erro = erroTxt(e);
+        // o Bling recusa transmitir nota pendente com dado obrigatório faltando (ex.: bairro vazio nos pedidos da Amazon): corrige pelo CEP e transmite
+        try {
+          const nf = (await breq(c, 'get', '/nfe/' + x.id)).data?.data, d = await diagnosticar(nf);
+          if (d.novo) { const r = await corrigir({ emp: E.id, empresa: E.nome, idx: E.idx, id: x.id, numero: x.numero, cliente: reg.cliente }, por); res.push({ ...reg, situacao: 'pendente sem dado → corrigida: ' + r.situacao, ok: r.ok, erro: r.erro }); continue; }
+        } catch (e2) {}
+      }
       S.hist.unshift(reg); salvar(); res.push(reg); avisar(reg);
       await delay(1000);
     }
@@ -232,6 +239,14 @@ module.exports = function (app) {
     const r = await corrigir(p, req.usuario?.nome || req.usuario?.email || 'painel');
     listar().catch(() => {});
     res.json(r);
+  });
+  // admin: corrige o endereço pelo CEP de uma nota pendente/rejeitada pelo id e transmite. { emp, id }
+  app.post('/nfe-rejeitadas/corrigir-id', require('express').json(), async (req, res) => {
+    if (!admin(req, res)) return;
+    const E = EMP.find(e => e.id === req.body?.emp); if (!E) return res.status(400).json({ erro: 'emp inválida' });
+    try { const nf = (await breq(bling.client(E.idx), 'get', '/nfe/' + req.body.id)).data?.data;
+      res.json(await corrigir({ emp: E.id, empresa: E.nome, idx: E.idx, id: req.body.id, numero: nf?.numero, cliente: nf?.contato?.nome || '' }, req.usuario?.nome || req.usuario?.email || 'painel')); }
+    catch (e) { res.status(500).json({ erro: erroTxt(e) }); }
   });
   // consulta na SEFAZ as notas em "consultar situação" (roda em segundo plano; resultado em GET /nfe-rejeitadas → consulta)
   app.post('/nfe-rejeitadas/consultar', async (req, res) => {
