@@ -255,6 +255,38 @@ function custoPainel(idx, lista, quem) {
   fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(ARQ_ED, JSON.stringify(E.slice(-5000)));
   return n;
 }
+/** Troca o código de um item na precificação (todas as abas); o código antigo fica como "na planilha" */
+function trocarCodigo(idx, de, para, quem) {
+  const F = fotografia(idx); if (!F) throw new Error('precificação ainda não importada');
+  de = K(de); para = K(para); if (!de || !para) throw new Error('informe o código'); if (de === para) throw new Error('código igual');
+  const z = v => K(v).replace(/^0+(?=.)/, ''); let n = 0;
+  for (const A of F.abas) {
+    if (A.linhas.some(L => z(L.sku) === z(para))) { if (A.linhas.some(L => z(L.sku) === z(de))) throw new Error('a aba ' + A.aba + ' já tem o código ' + para); continue; }
+    for (const L of A.linhas) if (z(L.sku) === z(de)) { L.skuPlanilha = L.skuPlanilha || L.sku; L.sku = para; n++; }
+  }
+  if (!n) throw new Error('código não encontrado');
+  fs.writeFileSync(arq(idx), JSON.stringify(F)); delete _cache[idx];
+  let H = []; try { H = JSON.parse(fs.readFileSync(ARQ_ED)); } catch (e) {}
+  H.push({ quando: new Date().toISOString(), quem, emp: idx, sku: para, de, para, onde: 'código alterado' }); fs.writeFileSync(ARQ_ED, JSON.stringify(H.slice(-5000)));
+  return { linhas: n };
+}
+/** Custo de componente mudou: recalcula no painel o custo dos kits do ERP que o usam (soma da composição) */
+async function recalcKits(idx, lista, quem) {
+  try {
+    const cm = require('./custos_ml'), kits = cm.kits(idx), z = v => K(v).replace(/^0+(?=.)/, '');
+    const alvo = new Set(lista.map(x => z(x.sku)));
+    const usa = Object.keys(kits).filter(k => Array.isArray(kits[k]) && kits[k].some(c => alvo.has(z(c.codigo))) && !alvo.has(z(k)));
+    if (!usa.length) return 0;
+    const erp = { ...(await cm.custosErp(idx)) };
+    for (const x of lista) if (num(x.custo) > 0) erp[K(x.sku)] = num(x.custo);
+    const nova = usa.map(k => ({ sku: k, custo: cm.custoKit(idx, k, erp), onde: 'kit (soma da composição)' })).filter(x => x.custo > 0).map(x => ({ ...x, custo: r2(x.custo) }));
+    const F = fotografia(idx); if (!F) return 0;
+    const tem = new Set(); F.abas.forEach(A => A.linhas.forEach(L => { tem.add(z(L.sku)); if (L.skuPlanilha) tem.add(z(L.skuPlanilha)); }));
+    const ok = nova.filter(x => tem.has(z(x.sku)));
+    if (ok.length) custoPainel(idx, ok, quem);
+    return ok.length;
+  } catch (e) { console.warn('[precificacao] kits', e.message); return 0; }
+}
 /** Custo alterado no painel também vai para o Mercado Turbo (nunca derruba a gravação do painel/ERP) */
 async function turboSinc(idx, lista) {
   try { return await require('./turbo').sincCusto(idx, lista.map(x => ({ sku: x.sku, custo: num(x.custo) }))); }
@@ -314,10 +346,10 @@ async function montar(idx) {
     L.skuPlanilha = L.skuPlanilha || L.sku; L.sku = certo; corrigidos++;
   }
   // código digitado com espaço/separador diferente do ERP (6758 AZUL × 6758-AZUL): usa o código do ERP
-  const sep = c => String(c).toUpperCase().trim().replace(/\s*[\s_]\s*/g, '-').replace(/-+/g, '-').replace(/^0+(?=.)/, '');   // só espaço/_ ↔ hífen
+  const sep = c => String(c).toUpperCase().trim().replace(/\s*[\s_]\s*/g, '-').replace(/-+/g, '-').replace(/\./g, '').replace(/^0+(?=.)/, '');   // espaço/_ ↔ hífen; pontos ignorados (100170500 × 100.170.500)
   const porSep = {}; for (const c of [...Object.keys(erp), ...Object.keys(kits)]) (porSep[sep(c)] ||= new Set()).add(c);
   for (const A of F.abas) for (const L of A.linhas) {
-    if (!L.sku || erp[L.sku] > 0 || kits[L.sku] || !/[\s_]/.test(L.sku)) continue;
+    if (!L.sku || erp[L.sku] > 0 || kits[L.sku]) continue;
     const c = porSep[sep(L.sku)]; if (!c || c.size !== 1) continue;
     const certo = [...c][0]; if (certo === L.sku) continue;
     L.skuPlanilha = L.skuPlanilha || L.sku; L.sku = certo; corrigidos++;
@@ -416,7 +448,7 @@ function render(){if(!D||D.erro)return;info();const a=D.abas[A],s=$('sit').value
  const base=a.tipo==='base';if(ORD.k){const k=ORD.k,d=ORD.d;L=L.slice().sort((x,y)=>{const a1=vord(x,k),b1=vord(y,k);if(a1==null&&b1==null)return 0;if(a1==null)return 1;if(b1==null)return -1;return (typeof a1==='string'?a1.localeCompare(b1,'pt-BR'):a1-b1)*d;});}LV=L.slice(0,2000);
  $('lista').innerHTML='<div style="font-size:13px;color:#555;margin-bottom:8px">'+L.length+' de '+a.linhas.length+' linhas'+(base?'':' · '+(a.conferido?'anúncios conferidos no site em '+dt(a.conferido)+' ('+a.linhas.filter(l=>l.noSite===false).length+' não encontrados, em vermelho)':'anúncios ainda não conferidos no site'))+' · altere Preço/Promoção para simular a margem; 💾 grava</div><table><tr><th></th>'+th('Código','sku','l')+th('Produto','nome','l')+'<th>Qtd</th>'+(base?'':'<th>Peso</th>')+th('Custo','custo')+th('Data do custo','custoEm')+
  (base?'':blocoTh('Preço','preco')+blocoTh('Promoção','promo'))+'</tr>'+
- LV.map((l,j)=>'<tr'+(l.noSite===false?' style="background:#ffebee" title="Não encontrado no site ('+esc(a.aba)+')"':'')+'><td><span class="ed" style="color:#c62828" title="Excluir este item da aba" onclick="excluir(\\''+esc(l.sku)+'\\')">🗑</span></td><td class="l">'+esc(l.sku)+'<br><small>linha '+l.linha+(l.skuPlanilha?' · na planilha: '+esc(l.skuPlanilha):'')+'</small></td><td class="l">'+esc(l.nome)+(l.novo?' <small style="color:#2e7d32">· incluído no painel</small>':'')+'</td><td>'+l.qtd+'</td>'+(base?'':'<td>'+(pw(l)!=null?String(pw(l)).replace('.',',')+' kg':'—')+'<span class="ed" title="Alterar o peso (vale para todas as abas)" onclick="editPeso(\\''+esc(l.sku)+'\\','+(pw(l)??0)+')">✎</span></td>')+'<td>'+brl(l.custo)+'<span class="ed" title="Alterar o custo (grava no painel e no '+D.erp+')" onclick="editarCusto(\\''+esc(l.sku)+'\\','+(l.custo??l.custoErp??0)+','+(l.kit?1:0)+','+l.qtd+')">✎</span>'+(l.situacao==='diferente'?'<br><small class="sem" title="O custo no '+D.erp+' está diferente do painel">'+D.erp+' '+brl(l.custoErp)+'</small><span class="ed" title="Usar o custo do '+D.erp+' neste item" onclick="igualar(\\''+esc(l.sku)+'\\','+l.custoErp+')">usar</span>':'')+(/sem custo no/.test(l.situacao||'')?'<br><small class="sem">sem custo no '+D.erp+'</small>':'')+(l.kit?'<br><small>kit</small>':'')+'</td>'+'<td title="Lançado por '+esc(l.custoPor||'')+'">'+dd(l.custoEm)+'<span class="inf" title="Quem lançou e histórico do custo" onclick="hist(\\''+esc(l.sku)+'\\')">ⓘ</span></td>'+
+ LV.map((l,j)=>'<tr'+(l.noSite===false?' style="background:#ffebee" title="Não encontrado no site ('+esc(a.aba)+')"':'')+'><td><span class="ed" style="color:#c62828" title="Excluir este item da aba" onclick="excluir(\\''+esc(l.sku)+'\\')">🗑</span></td><td class="l">'+esc(l.sku)+'<span class="ed" title="Trocar o código (todas as abas), ex.: para o código do '+D.erp+'" onclick="trocarCod(\\''+esc(l.sku)+'\\')">✎</span><br><small>linha '+l.linha+(l.skuPlanilha?' · na planilha: '+esc(l.skuPlanilha):'')+'</small></td><td class="l">'+esc(l.nome)+(l.novo?' <small style="color:#2e7d32">· incluído no painel</small>':'')+'</td><td>'+l.qtd+'</td>'+(base?'':'<td>'+(pw(l)!=null?String(pw(l)).replace('.',',')+' kg':'—')+'<span class="ed" title="Alterar o peso (vale para todas as abas)" onclick="editPeso(\\''+esc(l.sku)+'\\','+(pw(l)??0)+')">✎</span></td>')+'<td>'+brl(l.custo)+'<span class="ed" title="Alterar o custo (grava no painel e no '+D.erp+')" onclick="editarCusto(\\''+esc(l.sku)+'\\','+(l.custo??l.custoErp??0)+','+(l.kit?1:0)+','+l.qtd+')">✎</span>'+(l.situacao==='diferente'?'<br><small class="sem" title="O custo no '+D.erp+' está diferente do painel">'+D.erp+' '+brl(l.custoErp)+'</small><span class="ed" title="Usar o custo do '+D.erp+' neste item" onclick="igualar(\\''+esc(l.sku)+'\\','+l.custoErp+')">usar</span>':'')+(/sem custo no/.test(l.situacao||'')?'<br><small class="sem">sem custo no '+D.erp+'</small>':'')+(l.kit?'<br><small>kit</small>':'')+'</td>'+'<td title="Lançado por '+esc(l.custoPor||'')+'">'+dd(l.custoEm)+'<span class="inf" title="Quem lançou e histórico do custo" onclick="hist(\\''+esc(l.sku)+'\\')">ⓘ</span></td>'+
  (base?'':'<td>'+inp(j,'preco',l.preco)+(l.semRegra?'<br><small class="sem">'+esc(l.semRegra)+'</small>':'')+(a.tipo==='tiktok'&&l.p&&l.p.afiliado?'<br><small>afiliado '+Math.round(l.p.afiliado*100)+'% na promoção</small>':'')+((a.tipo==='ml'||a.tipo==='amazon')&&l.p&&l.p.com?'<br><small title="'+esc(l.p.comFonte||'comissão do item')+'">comissão '+(l.p.com*100).toFixed(1).replace('.',',')+'%</small>':'')+'</td>'+blocoCols(l,a.tipo,l.preco,false).map((h,k)=>'<td id="b_'+j+'_preco_'+k+'">'+h+'</td>').join('')+'<td>'+brl(l.precoMeta)+'</td><td>'+inp(j,'promo',l.promo)+'</td>'+blocoCols(l,a.tipo,l.promo,true).map((h,k)=>'<td id="b_'+j+'_promo_'+k+'">'+h+'</td>').join('')+'<td>'+brl(l.precoMetaPromo)+'</td>')+'</tr>').join('')+'</table>';}
 async function atualizarErp(){const b=$('aterp'),e=$('emp').value;b.disabled=true;b.textContent='Atualizando custos…';
  await fetch('/precificacao/atualizar-erp?emp='+e,{method:'POST'});
@@ -435,6 +467,9 @@ async function editarCusto(sku,atual,kit,qtd){const v=prompt('Novo custo de '+sk
  avisoTurbo(r.turbo);const aba=A;D=await (await fetch('/precificacao/dados?emp='+$('emp').value)).json();A=aba;render();}
 async function igualarTodos(){const m={};D.abas.forEach(a=>a.linhas.forEach(l=>{if(l.situacao==='diferente'&&l.custoErp>0)m[l.sku]=l.custoErp;}));const lista=Object.entries(m).map(([sku,custo])=>({sku,custo}));
  if(!lista.length)return alert('Nenhum custo diferente do ERP.');if(!confirm('Trocar o Custo de '+lista.length+' códigos pelo custo do '+D.erp+' (todas as abas desta empresa)?'))return;salvarPainel(lista);}
+async function trocarCod(sku){const v=prompt('Novo código para '+sku+' (vale para todas as abas desta empresa; use o código do '+D.erp+'):',sku);if(v==null||!v.trim()||v.trim()===sku)return;
+ const r=await fetch('/precificacao/codigo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({emp:$('emp').value,de:sku,para:v.trim()})}).then(r=>r.json());if(r.erro)return alert(r.erro);
+ const aba=A;D=await (await fetch('/precificacao/dados?emp='+$('emp').value)).json();A=aba;render();}
 async function excluir(sku){const a=D.abas[A];if(!confirm('Excluir '+sku+' da aba '+a.aba+' no painel?\\n\\nNão mexe na planilha nem no ERP, e continua fora se a planilha for importada de novo.'))return;
  const r=await fetch('/precificacao/excluir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({emp:$('emp').value,aba:a.aba,sku})}).then(r=>r.json());
  if(r.erro)return alert(r.erro);const aba=A;const x=await fetch('/precificacao/dados?emp='+$('emp').value);D=await x.json();A=aba;render();}
@@ -869,8 +904,12 @@ function rotas(app, deps = {}) {
   });
   app.post('/precificacao/custo', require('express').json(), async (req, res) => {
     const idx = parseInt(req.body?.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
-    try { const r = await gravarCusto(idx, req.body.sku, num(req.body.custo), req.usuario?.email || 'local'); res.json({ ok: true, ...r, turbo: await turboSinc(idx, [{ sku: r.sku, custo: r.para }]) }); }
+    try { const quem = req.usuario?.email || 'local'; const r = await gravarCusto(idx, req.body.sku, num(req.body.custo), quem); const lista = [{ sku: r.sku, custo: r.para }]; const kits = await recalcKits(idx, lista, quem); res.json({ ok: true, ...r, kits, turbo: await turboSinc(idx, lista) }); }
     catch (e) { res.status(400).json({ erro: e.response?.data?.error?.description || e.message }); }
+  });
+  app.post('/precificacao/codigo', require('express').json(), (req, res) => {
+    const idx = parseInt(req.body?.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
+    try { res.json({ ok: true, ...trocarCodigo(idx, req.body.de, req.body.para, req.usuario?.email || 'local') }); } catch (e) { res.status(400).json({ erro: e.message }); }
   });
   app.post('/precificacao/excluir', require('express').json(), (req, res) => {
     const idx = parseInt(req.body?.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
@@ -879,7 +918,7 @@ function rotas(app, deps = {}) {
   });
   app.post('/precificacao/custo-painel', require('express').json({ limit: '2mb' }), async (req, res) => {
     const idx = parseInt(req.body?.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
-    try { const lista = req.body.lista || []; const linhas = custoPainel(idx, lista, req.usuario?.email || 'local'); res.json({ ok: true, linhas, turbo: await turboSinc(idx, lista) }); } catch (e) { res.status(400).json({ erro: e.message }); }
+    try { const quem = req.usuario?.email || 'local', lista = req.body.lista || []; const linhas = custoPainel(idx, lista, quem); const kits = await recalcKits(idx, lista, quem); res.json({ ok: true, linhas, kits, turbo: await turboSinc(idx, lista) }); } catch (e) { res.status(400).json({ erro: e.message }); }
   });
   app.post('/precificacao/atualizar-erp', (req, res) => {
     const idx = parseInt(req.query.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
