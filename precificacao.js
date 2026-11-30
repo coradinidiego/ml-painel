@@ -81,6 +81,17 @@ function tarifas(tipo, preco, L, promo, T, padraoCom) {
   if (tipo === 'tiktok') return (preco < 50 ? preco * 0.16 : preco * 0.12) + (preco < 50 ? 4 : 6) + (promo ? preco * (p.afiliado || 0) : 0);
   return null;
 }
+/** Mesma regra de tarifas(), separada em partes para exibir como na planilha: comissão (% e R$), taxa fixa/frete, afiliado */
+function partes(tipo, preco, L, promo, T, padraoCom) {
+  if (!(preco > 0)) return null; const p = L.p || {}; let comPct = 0, com = 0, fixa = 0, extra = p.frete || 0, afiliado = 0, desc = 0, fixaNome = 'Taxa fixa';
+  if (tipo === 'ml') { comPct = (promo ? p.comPromo : null) ?? p.com ?? padraoCom ?? 0.12; com = preco * comPct; let f = mlFrete(T, L.peso ?? p.peso, preco); if (f == null) { if (p.taxa == null) return null; f = p.taxa; } fixa = f; fixaNome = preco < 79 ? 'Taxa fixa' : 'Frete'; desc = promo ? (p.descCom || 0) : 0; }
+  else if (tipo === 'shopee') { comPct = preco <= 79.99 ? 0.2 : 0.14; com = preco * comPct; fixa = preco <= 79.99 ? 4.5 : preco <= 99.99 ? 16 : preco <= 199.99 ? 20 : 26; extra = 0; }
+  else if (tipo === 'amazon') { comPct = p.com ?? 0.12; com = Math.max(preco * comPct, p.comMin ?? 0); fixa = preco <= 30 ? 4.5 : preco < 50 ? 6.5 : preco < 79 ? 6.75 : 0; }
+  else if (tipo === 'shein') { comPct = 0.18; com = preco * comPct; const f = p.fixo ?? sheinFrete(L.peso ?? p.peso); if (f == null) return null; fixa = f; fixaNome = 'Frete'; }
+  else if (tipo === 'tiktok') { comPct = preco < 50 ? 0.16 : 0.12; com = preco * comPct; fixa = preco < 50 ? 4 : 6; extra = 0; afiliado = promo ? preco * (p.afiliado || 0) : 0; }
+  else return null;
+  return { comPct, com, fixa, fixaNome, extra, afiliado, desc, total: com + fixa + extra + afiliado - desc };
+}
 /** Parâmetros de cada linha lidos das células da planilha (fórmulas e valores) */
 function paramsAba(ws, tipo) {
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true });
@@ -369,6 +380,13 @@ function ordenar(k){ORD=ORD.k===k?{k,d:-ORD.d}:{k,d:(k==='sku'||k==='nome')?1:-1
 function th(t,k,cls){const on=ORD.k===k;return '<th'+(cls?' class="'+cls+'"':'')+' style="cursor:pointer;white-space:nowrap" title="Ordenar por '+t+'" onclick="ordenar(\\''+k+'\\')">'+t+(on?(ORD.d>0?' ▲':' ▼'):' <span style="color:#bbb">⇅</span>')+'</th>';}
 const vord=(l,k)=>{const v=l[k];if(v==null||v==='')return null;if(k==='custoEm'||k==='custoErpEm')return Date.parse(v)||null;return v;};
 function quebra(l,tipo,preco,promo){const custo=l.custo??l.custoErp;if(!(preco>0)||custo==null)return null;const t=tarifas(tipo,preco,{...l,peso:pw(l)},promo,D.mlFrete,(D.comPadrao||{})[D.abas[A].aba]);if(t==null)return null;const imp=D.cfg.imposto*preco,ins=D.cfg.insumos,luc=preco-custo-t-imp-ins;return {preco,custo,t,imp,ins,luc,m:luc/preco};}
+function blocoTh(nome,c){const tt=D.abas[A].tipo==='tiktok';return th(nome,c==='preco'?'preco':'promo')+'<th>Comissão</th><th>Taxa fixa / frete</th>'+(tt?'<th>Afiliado</th>':'')+'<th>Imposto</th><th>Insumos</th>'+th('Lucro',c==='preco'?'lucroPainel':'lucroPromoPainel')+th('Margem',c==='preco'?'margemPainel':'margemPromoPainel')+'<th>Preço p/ meta</th>';}
+function blocoCols(l,tipo,preco,promo){const custo=l.custo??l.custoErp;const x=partes(tipo,preco,{...l,peso:pw(l)},promo,D.mlFrete,(D.comPadrao||{})[D.abas[A].aba]);const tt=tipo==='tiktok';const n=6+(tt?1:0);
+ if(!x||custo==null)return Array(n).fill('—');const imp=D.cfg.imposto*preco,ins=D.cfg.insumos,luc=preco-custo-x.total-imp-ins,m=luc/preco;
+ const fx=brl(x.fixa)+'<br><small>'+x.fixaNome+(x.extra?' + frete '+brl(x.extra):'')+(x.desc?' − desc. '+brl(x.desc):'')+'</small>';
+ const tip='Preço '+brl(preco)+'\\n− Custo '+brl(custo)+'\\n− Comissão '+(x.comPct*100).toFixed(1).replace('.',',')+'% '+brl(x.com)+'\\n− '+x.fixaNome+' '+brl(x.fixa)+(x.extra?'\\n− Frete '+brl(x.extra):'')+(x.afiliado?'\\n− Afiliado '+brl(x.afiliado):'')+(x.desc?'\\n+ Desconto na comissão '+brl(x.desc):'')+'\\n− Imposto '+brl(imp)+'\\n− Insumos '+brl(ins)+'\\n= Lucro '+brl(luc);
+ const c=[brl(x.com)+'<br><small>'+(x.comPct*100).toFixed(1).replace('.',',')+'%</small>',fx];if(tt)c.push(x.afiliado?brl(x.afiliado)+'<br><small>'+Math.round(x.afiliado/preco*100)+'%</small>':'—');
+ c.push(brl(imp)+'<br><small>'+(D.cfg.imposto*100).toFixed(1).replace('.',',')+'%</small>',brl(ins),'<span style="color:'+(luc<0?'#c62828':'inherit')+'">'+brl(luc)+'</span>','<span title="'+tip+'">'+pc(m)+'</span>');return c;}
 function mcell(l,tipo,preco,promo){const q=quebra(l,tipo,preco,promo);if(!q)return '—';const tt='Preço '+brl(q.preco)+'\\n− Custo '+brl(q.custo)+'\\n− Tarifas do canal'+(promo&&tipo==='tiktok'&&l.p&&l.p.afiliado?' (com afiliado)':'')+' '+brl(q.t)+'\\n− Imposto '+brl(q.imp)+'\\n− Insumos '+brl(q.ins)+'\\n= Lucro '+brl(q.luc);return '<span title="'+tt+'">'+pc(q.m)+'<br><small style="color:'+(q.luc<0?'#c62828':'#555')+'">'+brl(q.luc)+'</small></span>';}
 const dd=s=>s?new Date(s).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit'}):'—';
 const dt=s=>s?new Date(s).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
@@ -383,9 +401,9 @@ function render(){if(!D||D.erro)return;info();const a=D.abas[A],s=$('sit').value
  let L=a.linhas.filter(l=>(!s||(s==='sem'?/sem custo no/.test(l.situacao||''):s==='dif'?l.situacao==='diferente':s==='site'?l.noSite===false:abaixo(l)))&&(!q||(l.sku+' '+l.nome).toLowerCase().includes(q)));
  const base=a.tipo==='base';if(ORD.k){const k=ORD.k,d=ORD.d;L=L.slice().sort((x,y)=>{const a1=vord(x,k),b1=vord(y,k);if(a1==null&&b1==null)return 0;if(a1==null)return 1;if(b1==null)return -1;return (typeof a1==='string'?a1.localeCompare(b1,'pt-BR'):a1-b1)*d;});}LV=L.slice(0,2000);
  $('lista').innerHTML='<div style="font-size:13px;color:#555;margin-bottom:8px">'+L.length+' de '+a.linhas.length+' linhas'+(base?'':' · '+(a.conferido?'anúncios conferidos no site em '+dt(a.conferido)+' ('+a.linhas.filter(l=>l.noSite===false).length+' não encontrados, em vermelho)':'anúncios ainda não conferidos no site'))+' · altere Preço/Promoção para simular a margem; 💾 grava</div><table><tr><th></th>'+th('Código','sku','l')+th('Produto','nome','l')+'<th>Qtd</th>'+(base?'':'<th>Peso</th>')+th('Custo','custo')+th('Data do custo','custoEm')+
- (base?'':th('Preço','preco')+th('Margem','margemPainel')+th('Lucro','lucroPainel')+'<th>Preço p/ meta</th>'+th('Promoção','promo')+th('Margem','margemPromoPainel')+th('Lucro','lucroPromoPainel')+'<th>Preço p/ meta</th>')+'</tr>'+
+ (base?'':blocoTh('Preço','preco')+blocoTh('Promoção','promo'))+'</tr>'+
  LV.map((l,j)=>'<tr'+(l.noSite===false?' style="background:#ffebee" title="Não encontrado no site ('+esc(a.aba)+')"':'')+'><td><span class="ed" style="color:#c62828" title="Excluir este item da aba" onclick="excluir(\\''+esc(l.sku)+'\\')">🗑</span></td><td class="l">'+esc(l.sku)+'<br><small>linha '+l.linha+(l.skuPlanilha?' · na planilha: '+esc(l.skuPlanilha):'')+'</small></td><td class="l">'+esc(l.nome)+(l.novo?' <small style="color:#2e7d32">· incluído no painel</small>':'')+'</td><td>'+l.qtd+'</td>'+(base?'':'<td>'+(pw(l)!=null?String(pw(l)).replace('.',',')+' kg':'—')+'<span class="ed" title="Alterar o peso (vale para todas as abas)" onclick="editPeso(\\''+esc(l.sku)+'\\','+(pw(l)??0)+')">✎</span></td>')+'<td>'+brl(l.custo)+'<span class="ed" title="Alterar o custo (grava no painel e no '+D.erp+')" onclick="editarCusto(\\''+esc(l.sku)+'\\','+(l.custo??l.custoErp??0)+','+(l.kit?1:0)+','+l.qtd+')">✎</span>'+(l.situacao==='diferente'?'<br><small class="sem" title="O custo no '+D.erp+' está diferente do painel">'+D.erp+' '+brl(l.custoErp)+'</small><span class="ed" title="Usar o custo do '+D.erp+' neste item" onclick="igualar(\\''+esc(l.sku)+'\\','+l.custoErp+')">usar</span>':'')+(/sem custo no/.test(l.situacao||'')?'<br><small class="sem">sem custo no '+D.erp+'</small>':'')+(l.kit?'<br><small>kit</small>':'')+'</td>'+'<td title="Lançado por '+esc(l.custoPor||'')+'">'+dd(l.custoEm)+'<span class="inf" title="Quem lançou e histórico do custo" onclick="hist(\\''+esc(l.sku)+'\\')">ⓘ</span></td>'+
- (base?'':'<td>'+inp(j,'preco',l.preco)+(l.semRegra?'<br><small class="sem">'+esc(l.semRegra)+'</small>':'')+(a.tipo==='tiktok'&&l.p&&l.p.afiliado?'<br><small>afiliado '+Math.round(l.p.afiliado*100)+'% na promoção</small>':'')+((a.tipo==='ml'||a.tipo==='amazon')&&l.p&&l.p.com?'<br><small title="'+esc(l.p.comFonte||'comissão do item')+'">comissão '+(l.p.com*100).toFixed(1).replace('.',',')+'%</small>':'')+'</td><td id="m_'+j+'_preco" colspan="2">'+mcell(l,a.tipo,l.preco,false)+'</td><td>'+brl(l.precoMeta)+'</td><td>'+inp(j,'promo',l.promo)+'</td><td id="m_'+j+'_promo" colspan="2">'+mcell(l,a.tipo,l.promo,true)+'</td><td>'+brl(l.precoMetaPromo)+'</td>')+'</tr>').join('')+'</table>';}
+ (base?'':'<td>'+inp(j,'preco',l.preco)+(l.semRegra?'<br><small class="sem">'+esc(l.semRegra)+'</small>':'')+(a.tipo==='tiktok'&&l.p&&l.p.afiliado?'<br><small>afiliado '+Math.round(l.p.afiliado*100)+'% na promoção</small>':'')+((a.tipo==='ml'||a.tipo==='amazon')&&l.p&&l.p.com?'<br><small title="'+esc(l.p.comFonte||'comissão do item')+'">comissão '+(l.p.com*100).toFixed(1).replace('.',',')+'%</small>':'')+'</td>'+blocoCols(l,a.tipo,l.preco,false).map((h,k)=>'<td id="b_'+j+'_preco_'+k+'">'+h+'</td>').join('')+'<td>'+brl(l.precoMeta)+'</td><td>'+inp(j,'promo',l.promo)+'</td>'+blocoCols(l,a.tipo,l.promo,true).map((h,k)=>'<td id="b_'+j+'_promo_'+k+'">'+h+'</td>').join('')+'<td>'+brl(l.precoMetaPromo)+'</td>')+'</tr>').join('')+'</table>';}
 async function atualizarErp(){const b=$('aterp'),e=$('emp').value;b.disabled=true;b.textContent='Atualizando custos…';
  await fetch('/precificacao/atualizar-erp?emp='+e,{method:'POST'});
  let st;for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,3000));st=await fetch('/precificacao/atualizar-erp?emp='+e).then(r=>r.json());if(!st.rodando)break;}
@@ -416,12 +434,13 @@ const ML_FRETE_PADRAO=${JSON.stringify(ML_FRETE_PADRAO).replace(/null/g,'Infinit
 ${mlFrete.toString()}
 ${sheinFrete.toString()}
 ${tarifas.toString()}
+${partes.toString()}
 let LV=[];
 const nf=v=>v==null?'':Number(v).toFixed(2).replace('.',',');
 function inp(j,c,v){return '<input class="pr" id="i_'+j+'_'+c+'" value="'+nf(v)+'" oninput="sim('+j+',\\''+c+'\\')" style="width:78px;text-align:right;padding:4px 6px;font-size:12.5px"><span class="ed" id="s_'+j+'_'+c+'" style="display:none" title="Gravar este preço" onclick="gravarSim('+j+',\\''+c+'\\')">💾</span>';}
 function margemCalc(l,tipo,preco,promo){const custo=l.custo??l.custoErp;if(!(preco>0)||custo==null)return null;const t=tarifas(tipo,preco,{...l,peso:pw(l)},promo,D.mlFrete,(D.comPadrao||{})[D.abas[A].aba]);if(t==null)return null;return (preco-custo-t-D.cfg.imposto*preco-D.cfg.insumos)/preco;}
 function sim(j,c){const l=LV[j],el=$('i_'+j+'_'+c),v=parseFloat(el.value.replace(/[^0-9,]/g,'').replace(',','.'));const tipo=D.abas[A].tipo;
- $('m_'+j+'_'+c).innerHTML=mcell(l,tipo,v,c==='promo');
+ blocoCols(l,tipo,v,c==='promo').forEach((h,k)=>{const e=$('b_'+j+'_'+c+'_'+k);if(e)e.innerHTML=h;});
  const mud=!(Math.abs((v||0)-(l[c]||0))<0.005);$('s_'+j+'_'+c).style.display=mud?'':'none';el.style.background=mud?'#fff8e1':'';}
 async function gravarSim(j,c){const l=LV[j],a=D.abas[A],v=$('i_'+j+'_'+c).value.trim();const b={emp:$('emp').value,aba:a.aba,sku:l.sku};b[c]=v===''?null:parseFloat(v.replace(/[^0-9,]/g,'').replace(',','.'));
  const r=await fetch('/precificacao/preco',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());if(r.erro)return alert(r.erro);
