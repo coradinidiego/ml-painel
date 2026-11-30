@@ -314,10 +314,10 @@ async function montar(idx) {
     L.skuPlanilha = L.skuPlanilha || L.sku; L.sku = certo; corrigidos++;
   }
   // código digitado com espaço/separador diferente do ERP (6758 AZUL × 6758-AZUL): usa o código do ERP
-  const sep = c => String(c).toUpperCase().replace(/[\s\-_.\/]+/g, '').replace(/^0+(?=.)/, '');
+  const sep = c => String(c).toUpperCase().trim().replace(/\s*[\s_]\s*/g, '-').replace(/-+/g, '-').replace(/^0+(?=.)/, '');   // só espaço/_ ↔ hífen
   const porSep = {}; for (const c of [...Object.keys(erp), ...Object.keys(kits)]) (porSep[sep(c)] ||= new Set()).add(c);
   for (const A of F.abas) for (const L of A.linhas) {
-    if (!L.sku || erp[L.sku] > 0 || kits[L.sku] || !/[\s\-_.\/]/.test(L.sku)) continue;
+    if (!L.sku || erp[L.sku] > 0 || kits[L.sku] || !/[\s_]/.test(L.sku)) continue;
     const c = porSep[sep(L.sku)]; if (!c || c.size !== 1) continue;
     const certo = [...c][0]; if (certo === L.sku) continue;
     L.skuPlanilha = L.skuPlanilha || L.sku; L.sku = certo; corrigidos++;
