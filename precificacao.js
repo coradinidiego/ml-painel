@@ -826,7 +826,7 @@ function conferirSites(idx) {
     // SHEIN (catálogo que o painel já mantém)
     try { st.fase = 'SHEIN';
       const shein = require('./shein'), ch = Object.keys(shein.LOJAS).find(k => ({ zagodini: 0, mae: 1, lufe: 2 })[k] === idx);
-      if (ch) { let C = shein.catCache(ch); if (!C.ts || Date.now() - C.ts > 864e5) { try { await shein.catalogo(ch); C = shein.catCache(ch); } catch (e) {} }
+      if (ch) { let C = shein.catCache(ch); if (!C.ts || Date.now() - C.ts > 864e5 || Object.values(C.skus || {}).some(v => v.base === undefined)) { try { await shein.catalogo(ch); C = shein.catCache(ch); } catch (e) {} }
         const S = new Set(Object.values(C.skus || {}).map(v => z(v.sku)).filter(Boolean)); if (S.size) { achados.shein = S; st.canais.shein = S.size; }
         for (const v of Object.values(C.skus || {})) { const cheio = v.base || v.preco; addP('shein', v.sku, { onde: v.spu, cheio, promo: v.especial && v.especial < cheio - 0.005 ? v.especial : null, status: v.inativo ? 'inativo' : 'ativo' }); } }
     } catch (e) { st.erroShein = e.message; }
