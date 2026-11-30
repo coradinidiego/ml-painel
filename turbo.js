@@ -81,21 +81,58 @@ module.exports = function (app, { dadosCache }) {
     }
     res.json({ conta: d?.nickname || '', erp: idx === 2 ? 'Tiny' : 'Bling', imposto: imp, importado: tb ? { em: tb.em, arquivo: tb.arquivo, skus: Object.keys(tb.mapa).length } : null, itens });
   } catch (e) { res.status(500).json({ erro: e.message }); } });
-  const TOKENS = { 0: 'MT_TOKEN_ZAGODINI', 1: 'MT_TOKEN_MAE', 2: 'MT_TOKEN_LUFE' };
   app.post('/turbo/:idx/enviar', require('express').json(), async (req, res) => {
     if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
-    const idx = +req.params.idx, tok = String(process.env[TOKENS[idx]] || '').trim().replace(/^["']|["']$/g, '');
-    if (!tok) return res.status(400).json({ erro: `falta a variável ${TOKENS[idx]} no Railway` });
-    const itens = (req.body?.itens || []).filter(x => x?.sku && +x.custo > 0).slice(0, 200), out = [];
-    for (const x of itens) {
-      const body = { custo: r2(+x.custo) }; if (x.imposto != null) body.imposto = +x.imposto;
+    const idx = +req.params.idx;
+    try { res.json({ ok: true, enviados: await enviar(idx, req.body?.itens || []) }); } catch (e) { res.status(400).json({ erro: e.message }); }
+  });
+  app.get('/turbo/:idx/sinc', (req, res) => res.json({ token: !!token(+req.params.idx), ultimos: (_log[+req.params.idx] || []).slice(-50).reverse() }));
+};
+
+// ─── Envio de custo ao Turbo (usado também pela Precificação: custo alterado no painel vai para o Turbo) ───
+const TOKENS = { 0: 'MT_TOKEN_ZAGODINI', 1: 'MT_TOKEN_MAE', 2: 'MT_TOKEN_LUFE' };
+const token = idx => String(process.env[TOKENS[idx]] || '').trim().replace(/^["']|["']$/g, '');
+const _log = {};
+async function enviar(idx, lista) {
+  const tok = token(idx); if (!tok) throw new Error(`falta a variável ${TOKENS[idx]} no Railway`);
+  const itens = (lista || []).filter(x => x?.sku && +x.custo > 0).slice(0, 200), out = [];
+  for (const x of itens) {
+    const body = { custo: r2(+x.custo) }; if (x.imposto != null) body.imposto = +x.imposto;
+    let o;
+    for (let i = 0; i < 5; i++) {   // "Too Many Requests": tenta de novo
       try {
         const r = await require('axios').post('https://app.mercadoturbo.com.br/rest/produtos/sku/' + encodeURIComponent(x.sku), body,
           { headers: { 'Content-Type': 'application/json', Authentication: tok }, timeout: 20000, validateStatus: () => true });
-        out.push({ sku: x.sku, ...body, http: r.status, resposta: typeof r.data === 'string' ? r.data.slice(0, 200) : JSON.stringify(r.data || '').slice(0, 200) });
-      } catch (e) { out.push({ sku: x.sku, ...body, http: 0, resposta: e.message }); }
-      await new Promise(z => setTimeout(z, 400));
+        o = { sku: x.sku, ...body, http: r.status, resposta: typeof r.data === 'string' ? r.data.slice(0, 200) : JSON.stringify(r.data || '').slice(0, 200) };
+        if (r.status !== 429) break;
+      } catch (e) { o = { sku: x.sku, ...body, http: 0, resposta: e.message }; }
+      await new Promise(z => setTimeout(z, 1500 * (i + 1)));
     }
-    res.json({ ok: true, enviados: out });
-  });
-};
+    o.ok = o.http >= 200 && o.http < 300; o.quando = new Date().toISOString(); o.origem = x.origem || 'manual';
+    out.push(o); (_log[idx] = _log[idx] || []).push(o); if (_log[idx].length > 500) _log[idx].splice(0, 100);
+    await new Promise(z => setTimeout(z, 400));
+  }
+  return out;
+}
+/** Custo novo de SKUs no painel → Turbo: o próprio SKU e os kits do ERP que o usam (custo do kit = soma da composição) */
+async function sincCusto(idx, mudados) {
+  if (!token(idx)) return { pulado: `sem ${TOKENS[idx]}` };
+  const K = v => String(v ?? '').trim().toUpperCase(), z = v => K(v).replace(/^0+(?=.)/, '');
+  const itens = new Map();
+  for (const x of mudados) if (+x.custo > 0) itens.set(K(x.sku), { sku: String(x.sku).trim(), custo: +x.custo, origem: 'painel' });
+  try {
+    const kits = custos.kits(idx), alvo = new Set([...itens.keys()].map(z));
+    const usa = Object.entries(kits).filter(([k, comp]) => Array.isArray(comp) && comp.some(c => alvo.has(z(c.codigo))) && !itens.has(K(k)));
+    if (usa.length) {
+      const erp = await custos.custosErp(idx);
+      for (const x of itens.values()) erp[K(x.sku)] = x.custo;   // garante o custo novo mesmo antes do cache do ERP atualizar
+      for (const [k] of usa) { const v = custos.custoKit(idx, k, erp); if (v > 0) itens.set(K(k), { sku: k, custo: r2(v), origem: 'kit de ' + [...alvo].join(',') }); }
+    }
+  } catch (e) { console.warn('[turbo] kits', e.message); }
+  const out = await enviar(idx, [...itens.values()]);
+  const falhas = out.filter(o => !o.ok);
+  if (falhas.length) console.warn('[turbo] falhou', idx, falhas.map(f => f.sku + ' ' + f.http + ' ' + f.resposta).join(' | '));
+  return { enviados: out.length, ok: out.length - falhas.length, falhas: falhas.map(f => ({ sku: f.sku, http: f.http, resposta: f.resposta })) };
+}
+module.exports.sincCusto = sincCusto;
+module.exports.enviar = enviar;

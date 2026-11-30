@@ -255,6 +255,11 @@ function custoPainel(idx, lista, quem) {
   fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(ARQ_ED, JSON.stringify(E.slice(-5000)));
   return n;
 }
+/** Custo alterado no painel também vai para o Mercado Turbo (nunca derruba a gravação do painel/ERP) */
+async function turboSinc(idx, lista) {
+  try { return await require('./turbo').sincCusto(idx, lista.map(x => ({ sku: x.sku, custo: num(x.custo) }))); }
+  catch (e) { console.warn('[precificacao] turbo', e.message); return { erro: e.message }; }
+}
 function fotografia(idx) { try { return JSON.parse(fs.readFileSync(arq(idx))); } catch (e) { return null; } }
 
 /** Custo do ERP para a linha: kit pela composição; item simples pelo código (× qtd quando o código é de kit sem composição). */
@@ -409,15 +414,16 @@ async function atualizarErp(){const b=$('aterp'),e=$('emp').value;b.disabled=tru
  let st;for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,3000));st=await fetch('/precificacao/atualizar-erp?emp='+e).then(r=>r.json());if(!st.rodando)break;}
  b.disabled=false;b.textContent='↻ Atualizar custos do ERP';if(st&&st.erro)alert('Erro: '+st.erro);
  const aba=A;D=await (await fetch('/precificacao/dados?emp='+e)).json();A=aba;render();}
+function avisoTurbo(t){if(!t)return;if(t.erro||(t.falhas&&t.falhas.length))alert('Custo gravado no painel, mas o Mercado Turbo não atualizou: '+(t.erro||t.falhas.map(f=>f.sku+' ('+f.http+' '+f.resposta+')').join(', ')));}
 async function salvarPainel(lista){const r=await fetch('/precificacao/custo-painel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({emp:$('emp').value,lista})}).then(r=>r.json());
- if(r.erro)return alert(r.erro);const aba=A;D=await (await fetch('/precificacao/dados?emp='+$('emp').value)).json();A=aba;render();}
+ if(r.erro)return alert(r.erro);avisoTurbo(r.turbo);const aba=A;D=await (await fetch('/precificacao/dados?emp='+$('emp').value)).json();A=aba;render();}
 async function editarPainel(sku,atual){const v=prompt('Custo de '+sku+' na precificação (R$):',String(atual).replace('.',','));if(v==null)return;const n=parseFloat(String(v).replace(',','.'));if(!(n>0))return alert('Valor inválido');salvarPainel([{sku,custo:n}]);}
 function igualar(sku,v){salvarPainel([{sku,custo:v}]);}
 async function editarCusto(sku,atual,kit,qtd){const v=prompt('Novo custo de '+sku+(kit?' (kit: grava só no painel; no '+D.erp+' o custo do kit é a soma da composição)':' — grava no painel e no '+D.erp)+' (R$):',String(atual).replace('.',','));if(v==null)return;const n=parseFloat(String(v).replace(',','.'));if(!(n>0))return alert('Valor inválido');
  if(kit)return salvarPainel([{sku,custo:n}]);
  const r=await fetch('/precificacao/custo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({emp:$('emp').value,sku,custo:n})}).then(r=>r.json());
  if(r.erro){if(confirm('Não gravou no '+D.erp+': '+r.erro+'\\n\\nGravar só no painel?'))return salvarPainel([{sku,custo:n}]);return;}
- const aba=A;D=await (await fetch('/precificacao/dados?emp='+$('emp').value)).json();A=aba;render();}
+ avisoTurbo(r.turbo);const aba=A;D=await (await fetch('/precificacao/dados?emp='+$('emp').value)).json();A=aba;render();}
 async function igualarTodos(){const m={};D.abas.forEach(a=>a.linhas.forEach(l=>{if(l.situacao==='diferente'&&l.custoErp>0)m[l.sku]=l.custoErp;}));const lista=Object.entries(m).map(([sku,custo])=>({sku,custo}));
  if(!lista.length)return alert('Nenhum custo diferente do ERP.');if(!confirm('Trocar o Custo de '+lista.length+' códigos pelo custo do '+D.erp+' (todas as abas desta empresa)?'))return;salvarPainel(lista);}
 async function excluir(sku){const a=D.abas[A];if(!confirm('Excluir '+sku+' da aba '+a.aba+' no painel?\\n\\nNão mexe na planilha nem no ERP, e continua fora se a planilha for importada de novo.'))return;
@@ -854,7 +860,7 @@ function rotas(app, deps = {}) {
   });
   app.post('/precificacao/custo', require('express').json(), async (req, res) => {
     const idx = parseInt(req.body?.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
-    try { res.json({ ok: true, ...(await gravarCusto(idx, req.body.sku, num(req.body.custo), req.usuario?.email || 'local')) }); }
+    try { const r = await gravarCusto(idx, req.body.sku, num(req.body.custo), req.usuario?.email || 'local'); res.json({ ok: true, ...r, turbo: await turboSinc(idx, [{ sku: r.sku, custo: r.para }]) }); }
     catch (e) { res.status(400).json({ erro: e.response?.data?.error?.description || e.message }); }
   });
   app.post('/precificacao/excluir', require('express').json(), (req, res) => {
@@ -862,9 +868,9 @@ function rotas(app, deps = {}) {
     try { res.json({ ok: true, removidas: excluir(idx, String(req.body.aba || ''), req.body.sku, req.usuario?.email || 'local') }); }
     catch (e) { res.status(400).json({ erro: e.message }); }
   });
-  app.post('/precificacao/custo-painel', require('express').json({ limit: '2mb' }), (req, res) => {
+  app.post('/precificacao/custo-painel', require('express').json({ limit: '2mb' }), async (req, res) => {
     const idx = parseInt(req.body?.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
-    try { res.json({ ok: true, linhas: custoPainel(idx, req.body.lista || [], req.usuario?.email || 'local') }); } catch (e) { res.status(400).json({ erro: e.message }); }
+    try { const lista = req.body.lista || []; const linhas = custoPainel(idx, lista, req.usuario?.email || 'local'); res.json({ ok: true, linhas, turbo: await turboSinc(idx, lista) }); } catch (e) { res.status(400).json({ erro: e.message }); }
   });
   app.post('/precificacao/atualizar-erp', (req, res) => {
     const idx = parseInt(req.query.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
