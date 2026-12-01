@@ -68,7 +68,8 @@ function mlFrete(T, peso, preco) {
  *  Sem peso cadastrado: média real dos seus pedidos na faixa de preço (financeiro da Amazon) → frete informado na linha. */
 function freteAz(p, preco, peso) {
   if (!(preco >= 79)) return 0;
-  const kg = (peso ?? p.peso) > 0 ? (peso ?? p.peso) + 0.02 : null;
+  const w = p.pesoErp > 0 ? p.pesoErp : (peso ?? p.peso);   // peso do ERP (maior entre real e cúbico) vem antes do peso da linha
+  const kg = w > 0 ? w + 0.02 : null;
   if (kg != null) {
     const LIM = [0.25, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     const T = preco < 100 ? [11.95, 12.85, 13.45, 14, 14.95, 16.15, 17, 25, 26, 27, 28, 39.5, 3.05]
@@ -779,6 +780,33 @@ function completarPesos(idx) {
   return st;
 }
 
+/** Amazon: peso do ERP (Bling/Tiny) para o frete do Envios Fácil — maior entre o peso bruto e o cúbico das medidas da embalagem.
+ *  Grava em L.p.pesoErp (e real/cúbico) nas linhas da aba Amazon; lista os códigos sem peso/medidas no ERP. Roda todo dia. */
+const _pesoAz = {};
+function pesosAmazonErp(idx) {
+  if (_pesoAz[idx]?.rodando) return _pesoAz[idx];
+  const st = _pesoAz[idx] = { rodando: true, inicio: new Date().toISOString(), feitos: 0, semPeso: [], semMedidas: [], naoAchados: [] };
+  (async () => {
+    const z = v => K(v).replace(/^0+(?=.)/, ''), skus = new Set();
+    for (const A of fotografia(idx).abas) if (A.tipo === 'amazon') for (const L of A.linhas) if (L.sku) skus.add(L.sku);
+    st.total = skus.size; const res = {};
+    const aplicar = () => { const F = fotografia(idx); let n = 0;
+      for (const A of F.abas) if (A.tipo === 'amazon') for (const L of A.linhas) { const r = res[z(L.sku)]; if (!r) continue;
+        L.p = { ...(L.p || {}) }; if (r.peso > 0) { L.p.pesoErp = r.peso; L.p.pesoErpReal = r.pesoReal; L.p.pesoErpCub = r.pesoCubico; n++; } else { delete L.p.pesoErp; delete L.p.pesoErpReal; delete L.p.pesoErpCub; } }
+      try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} return n; };
+    let k = 0;
+    for (const sku of skus) {
+      let i = null; for (let t = 0; t < 4 && !i; t++) { try { i = await buscarItem(idx, sku); } catch (e) { await new Promise(r => setTimeout(r, 3000)); } }
+      if (i) { res[z(sku)] = i; st.feitos++;
+        if (!i.nome) st.naoAchados.push(sku); else if (!(i.pesoReal > 0)) st.semPeso.push(sku); else if (!(i.pesoCubico > 0)) st.semMedidas.push(sku); }
+      await new Promise(r => setTimeout(r, idx === 2 ? 2200 : 700));
+      if (++k % 50 === 0) aplicar();
+    }
+    st.gravados = aplicar();
+  })().catch(e => { st.erro = e.message; }).finally(() => { st.rodando = false; st.fim = new Date().toISOString(); });
+  return st;
+}
+
 /** Amazon: comissão real da categoria de cada SKU (estimativa de tarifas da própria Amazon). skus = só estes (itens novos) */
 const _amz = {};
 function amazonComissoes(idx, skus) {
@@ -1024,6 +1052,8 @@ function rotas(app, deps = {}) {
   _ml = deps.ml || null;
   let _mtLeg = 0; const leg = () => { try { const m = [0, 1].map(i => { try { return fs.statSync(arq(i)).mtimeMs; } catch (e) { return 0; } }).join('|'); if (m !== _mtLeg) { _mtLeg = m; exportarLegado(); } } catch (e) { console.warn('[precificacao] legado', e.message); } };
   setTimeout(leg, 5000); setInterval(leg, 10 * 60e3);
+  // peso do ERP para o frete da Amazon: 1 vez por dia (madrugada, 6 UTC), uma empresa de cada vez
+  setInterval(() => { if (new Date().getUTCHours() !== 6) return; if ([0, 1, 2].some(i => _pesoAz[i]?.rodando)) return; for (const i of [0, 1, 2]) if (!_pesoAz[i] || Date.now() - new Date(_pesoAz[i].inicio).getTime() > 20 * 3600e3) { pesosAmazonErp(i); break; } }, 10 * 60e3);
   // conferência diária com os sites (madrugada): uma empresa de cada vez
   setInterval(() => { const h = new Date().getUTCHours(); if (![2, 9, 15, 20].includes(h)) return; if ([0, 1, 2].some(i => _site[i]?.rodando)) return; for (const i of [0, 1, 2]) if (!_site[i] || Date.now() - new Date(_site[i].inicio).getTime() > 4 * 3600e3) { conferirSites(i); break; } }, 10 * 60e3);   // preços dos sites 4x por dia
   const admin = req => !require('./auth').ativo() || !!req.usuario?.admin;
@@ -1076,6 +1106,8 @@ function rotas(app, deps = {}) {
     const idx = parseInt(req.body?.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
     try { res.json({ ok: true, linhas: alterarPeso(idx, req.body.sku, req.body.peso, req.usuario?.email || 'local') }); } catch (e) { res.status(400).json({ erro: e.message }); }
   });
+  app.get('/precificacao/pesos-amazon', (req, res) => { const idx = parseInt(req.query.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' }); res.json(_pesoAz[idx] || { status: 'não rodou' }); });
+  app.post('/precificacao/pesos-amazon', (req, res) => { const idx = parseInt(req.query.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' }); res.json(pesosAmazonErp(idx)); });
   app.post('/precificacao/completar-pesos', (req, res) => { const idx = parseInt(req.query.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' }); res.json(completarPesos(idx)); });
   app.get('/precificacao/completar-pesos', (req, res) => res.json(_pesos[parseInt(req.query.emp)] || {}));
   app.post('/precificacao/amazon-comissoes', (req, res) => { const idx = parseInt(req.query.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' }); res.json(amazonComissoes(idx)); });
