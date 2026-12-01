@@ -355,6 +355,19 @@ async function montar(idx) {
     L.skuPlanilha = L.skuPlanilha || L.sku; L.sku = certo; corrigidos++;
   }
   if (corrigidos) { try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} console.log(`[precificacao] ${EMP[idx].nome}: ${corrigidos} códigos corrigidos para o código do ERP`); }
+  // Custo único por código: a aba Custos é a fonte; as abas dos sites usam o custo dela.
+  // Código que só existe numa aba de site entra na aba Custos (com o custo lançado por último entre as abas).
+  { const zc = v => K(v).replace(/^0+(?=.)/, ''), base = F.abas.find(A => A.tipo === 'base');
+    if (base) { const B = {}; for (const L of base.linhas) { B[zc(L.sku)] = L; if (L.skuPlanilha) B[zc(L.skuPlanilha)] ||= L; }
+      let mud = 0;
+      for (const A of F.abas) if (A !== base) for (const L of A.linhas) {
+        if (!L.sku) continue; let b = B[zc(L.sku)] || (L.skuPlanilha && B[zc(L.skuPlanilha)]);
+        if (!b) { const cand = F.abas.filter(X => X !== base).flatMap(X => X.linhas.filter(Y => zc(Y.sku) === zc(L.sku) && Y.custo != null)).sort((a, c) => String(c.custoEm || '').localeCompare(String(a.custoEm || '')))[0] || L;
+          b = { linha: '—', sku: L.sku, nome: L.nome, qtd: L.qtd || 1, peso: L.peso ?? null, custo: cand.custo ?? null, custoUn: cand.custo != null ? r2(cand.custo / (L.qtd || 1)) : null, custoEm: cand.custoEm || null, custoPor: cand.custoPor || 'aba ' + A.aba, novo: true, incluidoPor: 'painel (veio da aba ' + A.aba + ')', incluidoEm: new Date().toISOString() };
+          base.linhas.push(b); B[zc(L.sku)] = b; mud++; }
+        if (b.custo != null && L.custo !== b.custo) { L.custo = b.custo; L.custoUn = b.custoUn ?? r2(b.custo / (L.qtd || 1)); L.custoEm = b.custoEm; L.custoPor = b.custoPor; mud++; }
+      }
+      if (mud) { try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} console.log(`[precificacao] ${EMP[idx].nome}: ${mud} custos alinhados com a aba Custos`); } } }
   if (completarRegras(idx, F)) { try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} console.log(`[precificacao] ${EMP[idx].nome}: regras de tarifa lidas da planilha`); }
   // comissão padrão do ML por aba (itens incluídos no painel): a mais comum da aba
   const comPadrao = {};
