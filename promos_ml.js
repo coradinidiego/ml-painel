@@ -338,6 +338,71 @@ function erroPromo(e, idx, itemId) {
   return { erro: d?.message || d?.error || e.message, detalhe: d?.cause || null };
 }
 
+
+// ─── Campanha de reserva (campanha do vendedor sempre ativa) ────────────────────────────────────────────────────────
+// Para o anúncio nunca ficar sem promoção quando o ML não aprova nas campanhas dele: cada conta tem sempre uma
+// "campanha do vendedor" (SELLER_CAMPAIGN) cobrindo os próximos dias. Faltando menos de 6 dias para a última acabar,
+// cria a próxima (30 dias). Todo anúncio candidato entra no menor preço terminado em ,99 com margem ≥ 20%
+// (custo do ERP, tarifa e frete do ML, imposto, embalagem); se nenhum preço permitido dá 20%, fica de fora.
+const RESERVA_MARGEM = 20;
+const STR = {};   // idx -> situação da última rodada
+async function reserva(idx) {
+  const S = STR[idx] = { rodando: true, inicio: new Date().toISOString(), criada: null, campanhas: [], entrou: 0, jaEstava: 0, semMargem: [], erros: [] };
+  try {
+    const uid = await F.uid(idx), erp = await cm.custosErp(idx).catch(() => ({}));
+    const lista = async () => ((await F.ml(idx, '/seller-promotions/users/' + uid, { app_version: 'v2' }))?.results || []).filter(p => p.type === 'SELLER_CAMPAIGN' && ['started', 'pending'].includes(p.status));
+    let camps = await lista();
+    const fim = p => Date.parse(/Z$|[+-]\d\d:\d\d$/.test(p.finish_date) ? p.finish_date : p.finish_date + '-03:00');
+    const ultimo = camps.length ? Math.max(...camps.map(fim)) : 0;
+    if (ultimo - Date.now() < 6 * 864e5) {
+      const ini = Math.max(Date.now() + 15 * 60e3, ultimo - 864e5), fimN = ini + 30 * 864e5;
+      const br = t => new Date(t - 3 * 3600e3).toISOString().slice(0, 19), dm = t => br(t).slice(8, 10) + '/' + br(t).slice(5, 7);
+      const r = await F.mlReq(idx, 'post', '/seller-promotions/promotions?app_version=v2', { promotion_type: 'SELLER_CAMPAIGN', name: 'Reserva ' + dm(ini) + ' a ' + dm(fimN), sub_type: 'FLEXIBLE_PERCENTAGE', start_date: br(ini), finish_date: br(fimN).slice(0, 11) + '23:59:59' });
+      S.criada = r.data; await delay(3000); camps = await lista();
+    }
+    const d = F.dados()[idx], itens = new Map([...(d?.semPromo || []), ...(d?.comPromo || [])].map(x => [x.id, x]));
+    const pct = async (it, p) => { const m = await cm.margemPreco(F.ml, idx, uid, it, p, 0, erp); return m && !m.erro ? m.pct : null; };
+    for (const c of camps) {
+      const C = { id: c.id, nome: c.name, status: c.status, fim: c.finish_date, candidatos: 0, entrou: 0 }; S.campanhas.push(C);
+      let after = null;
+      for (let pg = 0; pg < 60; pg++) {
+        const q = { promotion_type: 'SELLER_CAMPAIGN', app_version: 'v2', limit: 50 }; if (after) q.search_after = after;
+        const r = await F.ml(idx, '/seller-promotions/promotions/' + c.id + '/items', q);
+        const L = r?.results || [];
+        for (const x of L) {
+          if (x.status !== 'candidate') { if (x.status === 'pending' || x.status === 'started') S.jaEstava++; continue; }
+          C.candidatos++;
+          const it = itens.get(x.id); if (!it) continue;
+          const lo = +x.min_discounted_price, hi = +x.max_discounted_price; if (!(hi > 0)) continue;
+          // menor preço ,99 com margem ≥ 20%: busca binária em cada trecho (acima e abaixo de R$ 79, onde o frete muda)
+          let best = null;
+          const seg = async (a, b) => {
+            let L0 = Math.ceil(a - 0.99), H = Math.floor(b - 0.99); if (H < L0) return;
+            const mh = await pct(it, H + 0.99); if (!(mh >= RESERVA_MARGEM)) return;
+            let ok = H; while (L0 < ok) { const mid = Math.floor((L0 + ok) / 2); const mm = await pct(it, mid + 0.99); if (mm >= RESERVA_MARGEM) ok = mid; else L0 = mid + 1; }
+            if (best == null || ok + 0.99 < best) best = r2(ok + 0.99);
+          };
+          try { await seg(Math.max(lo, 79), hi); if (lo < 79) await seg(lo, Math.min(hi, 78.99)); } catch (e) { S.erros.push(x.id + ' margem: ' + e.message); continue; }
+          if (best == null) { S.semMargem.push(it._sku || x.id); continue; }
+          let feito = false, ult = '';
+          for (let t = 0; t < 5 && !feito; t++) {
+            try { await F.mlReq(idx, 'post', '/seller-promotions/items/' + x.id + '?app_version=v2', { promotion_id: c.id, promotion_type: 'SELLER_CAMPAIGN', deal_price: best }); feito = true; }
+            catch (e) { ult = JSON.stringify(e.response?.data || e.message).slice(0, 160); const st = e.response?.status; if (st === 429 || /SIBLING|IN_PROCESS|went wrong/i.test(ult) || st >= 500) await delay(3000 * (t + 1)); else break; }
+          }
+          if (feito) { C.entrou++; S.entrou++; } else S.erros.push((it._sku || x.id) + ' ' + ult);
+          await delay(150);
+        }
+        after = r?.paging?.searchAfter; if (!L.length || !after) break;
+      }
+    }
+    S.semMargem = [...new Set(S.semMargem)];
+  } catch (e) { S.erro = e.message; }
+  S.rodando = false; S.fim = new Date().toISOString();
+  console.log(`[reserva] conta ${idx}: entrou ${S.entrou}, sem margem ${S.semMargem.length}, erros ${S.erros.length}${S.criada ? ', criada ' + S.criada.id : ''}${S.erro ? ' ERRO ' + S.erro : ''}`);
+  return S;
+}
+async function reservaTodas() { for (const idx of [0, 1, 2]) { if (STR[idx]?.rodando) continue; if (!F.dados()[idx]) continue; await reserva(idx).catch(() => {}); } }
+
 function rotas(app, fontes) {
   F = fontes;
   for (const idx of [0, 1, 2]) try { const j = JSON.parse(fs.readFileSync(arq(idx))); ST[idx] = { status: 'pronto', em: j.em, itens: j.itens || [], feito: 0, total: 0, doDisco: true }; } catch (e) {}
@@ -394,5 +459,14 @@ function rotas(app, fontes) {
   });
   // atualiza a cada 6h (quando os dados do ML da conta estiverem prontos)
   setInterval(() => { for (const idx of [0, 1, 2]) if (F.dados()[idx] && ST[idx]?.status !== 'carregando') carregar(idx).catch(() => {}); }, 6 * 3600e3).unref?.();
+  // campanha de reserva: confere 2x por dia (e 10 min depois de subir)
+  setTimeout(() => reservaTodas().catch(() => {}), 10 * 60e3);
+  setInterval(() => reservaTodas().catch(() => {}), 12 * 3600e3).unref?.();
+  app.get('/ml/reserva/:idx', (req, res) => res.json(STR[parseInt(req.params.idx)] || {}));
+  app.post('/ml/reserva/:idx/rodar', (req, res) => {
+    if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
+    const idx = parseInt(req.params.idx); if (![0, 1, 2].includes(idx)) return res.status(400).json({ erro: 'conta' });
+    if (!STR[idx]?.rodando) reserva(idx).catch(() => {}); res.json({ ok: true });
+  });
 }
 module.exports = { rotas, jaEmPromo, trocarDescontoProprio, entrarCampanhasMesmoPreco };
