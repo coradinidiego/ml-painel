@@ -62,12 +62,12 @@ function mlFrete(T, peso, preco) {
   return T.tab[Math.min(i, T.tab.length - 1)][j];
 }
 /** Frete do Envios Fácil (DBA) na Amazon: só a partir de R$ 79 (abaixo disso vale a taxa fixa).
- *  Ordem: frete real do SKU (financeiro da Amazon, preço do anúncio ≥ 79) → frete informado na linha → média real da loja nessa faixa de preço */
+ *  Ordem: frete real do SKU (financeiro da Amazon, preço do anúncio ≥ 79) → média real da loja nessa faixa de preço → frete informado na linha */
 function freteAz(p, preco) {
   if (!(preco >= 79)) return 0;
   if (p.dbaSku > 0) return p.dbaSku;
-  if (p.frete > 0) return p.frete;
-  const f = (p.dbaFaixas || []).find(x => x[0] == null || preco < x[0]); return f && f[1] > 0 ? f[1] : 0;
+  const f = (p.dbaFaixas || []).find(x => x[0] == null || preco < x[0]); if (f && f[1] > 0) return f[1];
+  return p.frete > 0 ? p.frete : 0;
 }
 function sheinFrete(peso) {
   if (!(peso > 0)) return null;
