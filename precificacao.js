@@ -61,10 +61,24 @@ function mlFrete(T, peso, preco) {
   let j = 0; T.faixas.forEach((f, k) => { if (preco >= f) j = k; });
   return T.tab[Math.min(i, T.tab.length - 1)][j];
 }
-/** Frete do Envios Fácil (DBA) na Amazon: só a partir de R$ 79 (abaixo disso vale a taxa fixa).
- *  Ordem: frete real do SKU (financeiro da Amazon, preço do anúncio ≥ 79) → média real da loja nessa faixa de preço → frete informado na linha */
-function freteAz(p, preco) {
+/** Frete do Envios Fácil (DBA) na Amazon — tabela oficial (Seller Central, ajuda 201382050, vigente em 12/2026).
+ *  Abaixo de R$ 79: só a taxa fixa (4,50 / 6,50 / 6,75), sem frete. A partir de R$ 79: tarifa por faixa de preço e de peso,
+ *  peso = maior entre o real e o cúbico (C×L×A÷6000) + 20 g do pacote, arredondado para cima na faixa.
+ *  A partir de R$ 200 a tarifa muda com a origem: usa a coluna "Interior do Sul e Sudeste" (a mais alta entre as do Sul/Sudeste).
+ *  Sem peso cadastrado: média real dos seus pedidos na faixa de preço (financeiro da Amazon) → frete informado na linha. */
+function freteAz(p, preco, peso) {
   if (!(preco >= 79)) return 0;
+  const kg = (peso ?? p.peso) > 0 ? (peso ?? p.peso) + 0.02 : null;
+  if (kg != null) {
+    const LIM = [0.25, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    const T = preco < 100 ? [11.95, 12.85, 13.45, 14, 14.95, 16.15, 17, 25, 26, 27, 28, 39.5, 3.05]
+      : preco < 120 ? [13.95, 15, 15.7, 16.35, 17.45, 18.85, 19.9, 30, 31, 32, 33, 46, 3.05]
+      : preco < 150 ? [15.95, 17.15, 17.95, 18.75, 19.95, 21.55, 22.75, 34, 35, 36, 37, 52.75, 3.05]
+      : preco < 200 ? [17.95, 19.3, 20.2, 21.1, 22.4, 24.2, 25.6, 38, 39, 40, 41, 59, 3.5]
+      : [20.45, 20.95, 21.95, 23.45, 24.45, 25.95, 27.95, 36.95, 39.45, 40.45, 46.95, 65.95, 4];
+    const k = LIM.findIndex(l => kg <= l + 1e-9);
+    return k >= 0 ? T[k] : Math.round((T[11] + Math.ceil(kg - 10) * T[12]) * 100) / 100;
+  }
   if (p.dbaSku > 0) return p.dbaSku;
   const f = (p.dbaFaixas || []).find(x => x[0] == null || preco < x[0]); if (f && f[1] > 0) return f[1];
   return p.frete > 0 ? p.frete : 0;
@@ -84,7 +98,7 @@ function tarifas(tipo, preco, L, promo, T, padraoCom) {
     return com + fixa + (p.frete || 0) - (promo ? (p.descCom || 0) : 0);
   }
   if (tipo === 'shopee') return (preco <= 79.99 ? preco * 0.2 : preco * 0.14) + (preco <= 79.99 ? 4.5 : preco <= 99.99 ? 16 : preco <= 199.99 ? 20 : 26);
-  if (tipo === 'amazon') return Math.max(preco * (p.com ?? 0.12), p.comMin ?? 0) + (preco <= 30 ? 4.5 : preco < 50 ? 6.5 : preco < 79 ? 6.75 : 0) + freteAz(p, preco);
+  if (tipo === 'amazon') return Math.max(preco * (p.com ?? 0.12), p.comMin ?? 0) + (preco <= 30 ? 4.5 : preco < 50 ? 6.5 : preco < 79 ? 6.75 : 0) + freteAz(p, preco, L.peso);
   if (tipo === 'shein') { const fixo = p.fixo ?? sheinFrete(L.peso ?? p.peso); if (fixo == null) return null; return preco * 0.18 + fixo + (p.frete || 0); }
   if (tipo === 'tiktok') return (preco < 50 ? preco * 0.16 : preco * 0.12) + (preco < 50 ? 4 : 6) + (promo ? preco * (p.afiliado || 0) : 0);
   return null;
@@ -94,7 +108,7 @@ function partes(tipo, preco, L, promo, T, padraoCom) {
   if (!(preco > 0)) return null; const p = L.p || {}; let comPct = 0, com = 0, fixa = 0, extra = p.frete || 0, afiliado = 0, desc = 0, fixaNome = 'Taxa fixa';
   if (tipo === 'ml') { comPct = (promo ? p.comPromo : null) ?? p.com ?? padraoCom ?? 0.12; com = preco * comPct; let f = mlFrete(T, L.peso ?? p.peso, preco); if (f == null) { if (p.taxa == null) return null; f = p.taxa; } fixa = f; fixaNome = preco < 79 ? 'Taxa fixa' : 'Frete'; desc = promo ? (p.descCom || 0) : 0; }
   else if (tipo === 'shopee') { comPct = preco <= 79.99 ? 0.2 : 0.14; com = preco * comPct; fixa = preco <= 79.99 ? 4.5 : preco <= 99.99 ? 16 : preco <= 199.99 ? 20 : 26; extra = 0; }
-  else if (tipo === 'amazon') { comPct = p.com ?? 0.12; com = Math.max(preco * comPct, p.comMin ?? 0); fixa = preco <= 30 ? 4.5 : preco < 50 ? 6.5 : preco < 79 ? 6.75 : 0; extra = freteAz(p, preco); }
+  else if (tipo === 'amazon') { comPct = p.com ?? 0.12; com = Math.max(preco * comPct, p.comMin ?? 0); fixa = preco <= 30 ? 4.5 : preco < 50 ? 6.5 : preco < 79 ? 6.75 : 0; extra = freteAz(p, preco, L.peso ?? p.peso); }
   else if (tipo === 'shein') { comPct = 0.18; com = preco * comPct; const f = p.fixo ?? sheinFrete(L.peso ?? p.peso); if (f == null) return null; fixa = f; fixaNome = 'Frete'; }
   else if (tipo === 'tiktok') { comPct = preco < 50 ? 0.16 : 0.12; com = preco * comPct; fixa = preco < 50 ? 4 : 6; extra = 0; afiliado = promo ? preco * (p.afiliado || 0) : 0; }
   else return null;
@@ -481,7 +495,7 @@ async function carregar(){$('info').textContent='Carregando… (a primeira leitu
  const r=await fetch('/precificacao/dados?emp='+$('emp').value);D=await r.json();if(D.erro){$('info').innerHTML='<span class="dif">'+esc(D.erro)+'</span>';return;}A=0;info();render();}
 const abaixo=l=>(l.margemPainel!=null&&l.margemPainel<D.cfg.meta)||(l.margemPromoPainel!=null&&l.margemPromoPainel<D.cfg.meta);
 function info(){const t={l:0,c:0,s:0,m:0};D.abas.forEach(a=>{t.l+=a.resumo.linhas;t.s+=a.resumo.semErp;t.c+=a.resumo.linhas-a.resumo.semErp;if(a.tipo!=='base')t.m+=a.linhas.filter(abaixo).length;});
- $('info').innerHTML='<div style="font-size:13px;color:#555;margin-bottom:10px"><b>Custo</b> = custo oficial (✎ grava no painel e no '+D.erp+'; kit = soma da composição). Se o '+D.erp+' estiver diferente aparece embaixo, com a opção de usar. <b>Margem</b> = preço − custo − tarifas do canal (regra da planilha: ML comissão + tabela de frete pelo peso; Shopee e TikTok por faixa de preço (na promoção, pelo preço da promoção); Amazon 12% + custo fixo; SHEIN 18% + frete pelo peso) − imposto ('+(D.cfg.imposto*100).toFixed(1).replace('.',',')+'%) − insumos (R$ '+D.cfg.insumos.toFixed(2).replace('.',',')+'). <b>Preço p/ meta</b> = menor preço terminado em ,99 com '+Math.round(D.cfg.meta*100)+'% de margem. Cores: <span class="mg m0">&lt;5%</span> <span class="mg m1">5–9,99%</span> <span class="mg m2">10–14,99%</span> <span class="mg m3">15%+</span>. <small>Itens importados da planilha em '+dt(D.importadoEm)+'.</small></div>'+
+ $('info').innerHTML='<div style="font-size:13px;color:#555;margin-bottom:10px"><b>Custo</b> = custo oficial (✎ grava no painel e no '+D.erp+'; kit = soma da composição). Se o '+D.erp+' estiver diferente aparece embaixo, com a opção de usar. <b>Margem</b> = preço − custo − tarifas do canal (regra da planilha: ML comissão + tabela de frete pelo peso; Shopee e TikTok por faixa de preço (na promoção, pelo preço da promoção); Amazon comissão + taxa fixa abaixo de R$ 79 ou frete do Envios Fácil pela tabela oficial (peso + 20 g) a partir de R$ 79; SHEIN 18% + frete pelo peso) − imposto ('+(D.cfg.imposto*100).toFixed(1).replace('.',',')+'%) − insumos (R$ '+D.cfg.insumos.toFixed(2).replace('.',',')+'). <b>Preço p/ meta</b> = menor preço terminado em ,99 com '+Math.round(D.cfg.meta*100)+'% de margem. Cores: <span class="mg m0">&lt;5%</span> <span class="mg m1">5–9,99%</span> <span class="mg m2">10–14,99%</span> <span class="mg m3">15%+</span>. <small>Itens importados da planilha em '+dt(D.importadoEm)+'.</small></div>'+
  '<div class="cards"><div class="card">Itens<br><b>'+t.l+'</b></div><div class="card">Com custo<br><b class="ok">'+t.c+'</b></div><div class="card">Sem custo<br><b class="sem">'+t.s+'</b></div><div class="card">Abaixo da meta ('+Math.round(D.cfg.meta*100)+'%)<br><b class="dif">'+t.m+'</b></div></div>';
  $('abas').innerHTML=D.abas.map((a,i)=>'<button class="aba'+(i===A?' on':'')+'" onclick="A='+i+';render()">'+esc(a.aba)+(a.resumo.semErp?' <small>'+a.resumo.semErp+' sem custo</small>':'')+'</button>').join('');}
 function render(){if(!D||D.erro)return;info();const a=D.abas[A],s=$('sit').value,q=$('q').value.toLowerCase();
@@ -566,7 +580,7 @@ function novo(){if(!D||D.erro)return;const canais=D.abas.filter(a=>a.tipo!=='bas
  abrir('<b>Incluir item ou kit</b> <small>(empresa: '+esc($('emp').selectedOptions[0].text)+')</small><p>Código no '+D.erp+' <input id="n_sku" style="width:180px"> <button onclick="nbuscar()">Buscar</button></p><div id="n_res"><small>Para kit, use o código do kit cadastrado no '+D.erp+': o custo vem da soma da composição.</small></div>'+
  '<div id="n_form" style="display:none"><p>Produto <input id="n_nome" style="width:100%"></p><p>Qtd <input id="n_qtd" value="1" style="width:60px"> &nbsp; Custo (R$) <input id="n_custo" style="width:100px"> &nbsp; Peso (kg) <input id="n_peso" style="width:80px"> <small id="n_pinfo"></small></p>'+
  '<table><tr><th class="l">Canal</th><th class="l">Preço cheio</th><th class="l">Promoção</th><th class="l"></th></tr>'+canais.map((a,i)=>'<tr><td class="l">'+esc(a.aba)+'</td><td class="l"><input id="n_p'+i+'" style="width:90px" placeholder="0,00"></td><td class="l"><input id="n_q'+i+'" style="width:90px" placeholder="0,00"></td><td class="l">'+(a.tipo==='ml'?'Comissão % <input id="n_c'+i+'" style="width:55px" placeholder="12">':a.tipo==='amazon'?'Frete DBA R$ <input id="n_f'+i+'" style="width:60px" placeholder="0">':'')+'</td></tr>').join('')+'</table>'+
- '<p><button onclick="nsugerir()" style="background:#1565c0">Sugerir preços pela margem</button> <small id="n_sug"></small></p><p><small>Só entra nos canais com preço preenchido. As tarifas seguem a regra de cada canal (ML e SHEIN usam o peso; Amazon acima de R$ 79 soma o frete DBA informado).</small></p><p><button onclick="nsalvar()" style="background:#2e7d32">Incluir</button> <button onclick="fechar()" style="background:#888">Cancelar</button></p></div>');
+ '<p><button onclick="nsugerir()" style="background:#1565c0">Sugerir preços pela margem</button> <small id="n_sug"></small></p><p><small>Só entra nos canais com preço preenchido. As tarifas seguem a regra de cada canal (ML e SHEIN usam o peso; Amazon a partir de R$ 79 soma o frete do Envios Fácil pela tabela oficial, pelo peso).</small></p><p><button onclick="nsalvar()" style="background:#2e7d32">Incluir</button> <button onclick="fechar()" style="background:#888">Cancelar</button></p></div>');
  setTimeout(()=>$('n_sku').focus(),50);}
 async function nbuscar(){const sku=$('n_sku').value.trim();if(!sku)return;$('n_res').textContent='Buscando no '+D.erp+'…';
  const r=await fetch('/precificacao/buscar?emp='+$('emp').value+'&sku='+encodeURIComponent(sku)).then(r=>r.json());if(r.erro){$('n_res').innerHTML='<span class="dif">'+esc(r.erro)+'</span>';return;}
@@ -967,7 +981,7 @@ function regraVenda(idx, canal, sku, pu) {
   const orig = 'regra do painel' + (L ? '' : ' (item fora da precificação do canal)');
   if (tipo === 'ml') return { rate: p.com ?? I?.comML ?? 0.12, fixo: mlFreteEmp(idx, peso || 0.5, pu) ?? 0, frete: p.frete || 0, peso, origem: orig };
   if (tipo === 'shopee') return { rate: pu <= 79.99 ? 0.2 : 0.14, fixo: pu <= 79.99 ? 4.5 : pu <= 99.99 ? 16 : pu <= 199.99 ? 20 : 26, frete: 0, origem: orig };
-  if (tipo === 'amazon') { const r = p.com ?? 0.12, min = p.comMin ?? 0; return { rate: r, fixo: (pu <= 30 ? 4.5 : pu < 50 ? 6.5 : pu < 79 ? 6.75 : 0) + Math.max(0, min - pu * r), frete: freteAz({ ...p, ...dbaLoja(idx, sku, L?.preco) }, pu), origem: orig }; }
+  if (tipo === 'amazon') { const r = p.com ?? 0.12, min = p.comMin ?? 0; return { rate: r, fixo: (pu <= 30 ? 4.5 : pu < 50 ? 6.5 : pu < 79 ? 6.75 : 0) + Math.max(0, min - pu * r), frete: freteAz({ ...p, ...dbaLoja(idx, sku, L?.preco) }, pu, peso || null), origem: orig }; }
   if (tipo === 'shein') return { rate: 0.18, fixo: p.fixo ?? sheinFrete(peso) ?? 0, frete: p.frete || 0, origem: orig };
   if (tipo === 'tiktok') return { rate: pu < 50 ? 0.16 : 0.12, fixo: pu < 50 ? 4 : 6, frete: 0, origem: orig };
   return { rate: 0, fixo: 0, frete: 0, origem: orig };
