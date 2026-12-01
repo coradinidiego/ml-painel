@@ -1099,7 +1099,11 @@ function rotas(app, deps = {}) {
   });
   app.post('/precificacao/adicionar', require('express').json(), async (req, res) => {
     const idx = parseInt(req.body?.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
-    try { res.json({ ok: true, ...(await adicionar(idx, req.body, req.usuario?.email || 'local')) }); } catch (e) { res.status(400).json({ erro: e.message }); }
+    try { const r = await adicionar(idx, req.body, req.usuario?.email || 'local');
+      // item incluído com custo: o custo vai também para o Mercado Turbo (igual à alteração de custo)
+      const F = fotografia(idx), b = F?.abas.find(A => A.tipo === 'base')?.linhas.find(L => K(L.sku) === K(req.body.sku));
+      const c = num(req.body?.custo) > 0 ? num(req.body.custo) : b?.custo; const turbo = c > 0 ? await turboSinc(idx, [{ sku: b?.sku || req.body.sku, custo: c }]) : null;
+      res.json({ ok: true, ...r, turbo }); } catch (e) { res.status(400).json({ erro: e.message }); }
   });
   app.post('/precificacao/preco', require('express').json(), (req, res) => {
     const idx = parseInt(req.body?.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' });
