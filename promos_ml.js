@@ -44,6 +44,15 @@ const delay = ms => new Promise(r => setTimeout(r, ms));
 const ST = {};   // idx -> { status, feito, total, em, itens, erro }
 let F;           // funções do server.js
 
+// O ML não manda as datas da promoção no item quando ele é só candidato (ex.: SMART "Campanha Consultoria"):
+// busca na própria promoção, uma vez por promoção a cada 6 h
+const _datasPromo = {};
+async function datasPromo(idx, id, tipo) {
+  const k = idx + '|' + id, c = _datasPromo[k];
+  if (c && Date.now() - c.t < 6 * 36e5) return c;
+  try { const r = await F.ml(idx, '/seller-promotions/promotions/' + id, { promotion_type: tipo, app_version: 'v2' }); return (_datasPromo[k] = { t: Date.now(), inicio: r?.start_date || null, fim: r?.finish_date || null }); }
+  catch (e) { return { inicio: null, fim: null }; }
+}
 async function opcoesItem(idx, uid, it, cat, erp) {
   // falha ao ler as promoções (ML fora / limite de chamadas) não pode virar "anúncio sem promoção nenhuma": repete e,
   // se não der, mantém o que já estava calculado para o anúncio (o erro sobe e o item antigo fica)
@@ -78,6 +87,7 @@ async function opcoesItem(idx, uid, it, cat, erp) {
       podeEditar: ['started', 'pending'].includes(p.status) && EDITA.has(p.type) };
     if (o.podeEditar && !o.faixa) o.faixa = [r2(Math.max(1, orig * 0.2)), r2(orig * 0.99)];
     if (cat) o.catalogo = cat.status === 'winning' ? (cat.s2price ? (preco < cat.s2price ? 'continua ganhando' : 'pode perder') : 'continua ganhando') : (cat.ptw ? (preco <= cat.ptw + 0.001 ? 'passa a ganhar' : 'continua perdendo') : null);
+    if (o.id && (!o.inicio || !o.fim)) { const d = await datasPromo(idx, o.id, p.type); o.inicio ||= d.inicio; o.fim ||= d.fim; }
     opcoes.push(o);
   }
   // desconto próprio (o vendedor escolhe o %): sempre disponível quando não há promoção ativa
