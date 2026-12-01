@@ -346,11 +346,14 @@ function erroPromo(e, idx, itemId) {
 // (custo do ERP, tarifa e frete do ML, imposto, embalagem); se nenhum preço permitido dá 20%, fica de fora.
 const RESERVA_MARGEM = 20;
 const STR = {};   // idx -> situação da última rodada
+async function mlTenta(idx, path, q) {   // ML devolve 409 (internal_capacity_conflict) / 429 / 5xx de vez em quando: repete
+  for (let t = 0; ; t++) { try { return await F.ml(idx, path, q); } catch (e) { const st = e.response?.status; if (t < 6 && (st === 409 || st === 429 || st >= 500 || !st)) { await delay(3000 * (t + 1)); continue; } throw e; } }
+}
 async function reserva(idx) {
   const S = STR[idx] = { rodando: true, inicio: new Date().toISOString(), criada: null, campanhas: [], entrou: 0, jaEstava: 0, semMargem: [], erros: [] };
   try {
     const uid = await F.uid(idx), erp = await cm.custosErp(idx).catch(() => ({}));
-    const lista = async () => ((await F.ml(idx, '/seller-promotions/users/' + uid, { app_version: 'v2' }))?.results || []).filter(p => p.type === 'SELLER_CAMPAIGN' && ['started', 'pending'].includes(p.status));
+    const lista = async () => ((await mlTenta(idx, '/seller-promotions/users/' + uid, { app_version: 'v2' }))?.results || []).filter(p => p.type === 'SELLER_CAMPAIGN' && ['started', 'pending'].includes(p.status));
     let camps = await lista();
     const fim = p => Date.parse(/Z$|[+-]\d\d:\d\d$/.test(p.finish_date) ? p.finish_date : p.finish_date + '-03:00');
     const ultimo = camps.length ? Math.max(...camps.map(fim)) : 0;
@@ -367,13 +370,13 @@ async function reserva(idx) {
       let after = null;
       for (let pg = 0; pg < 60; pg++) {
         const q = { promotion_type: 'SELLER_CAMPAIGN', app_version: 'v2', limit: 50 }; if (after) q.search_after = after;
-        const r = await F.ml(idx, '/seller-promotions/promotions/' + c.id + '/items', q);
+        const r = await mlTenta(idx, '/seller-promotions/promotions/' + c.id + '/items', q);
         const L = r?.results || [];
         for (const x of L) {
           if (x.status !== 'candidate') { if (x.status === 'pending' || x.status === 'started') S.jaEstava++; continue; }
           C.candidatos++;
           let it = itens.get(x.id);
-          if (!it) { try { const y = await F.ml(idx, '/items/' + x.id, { attributes: 'id,title,price,listing_type_id,category_id,seller_custom_field,attributes,variations' });
+          if (!it) { try { const y = await mlTenta(idx, '/items/' + x.id, { attributes: 'id,title,price,listing_type_id,category_id,seller_custom_field,attributes,variations' });
             if (y?.id) { y._sku = (y.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name || y.seller_custom_field || ''; it = y; itens.set(x.id, y); } } catch (e) {} }
           if (!it) { S.erros.push(x.id + ' anúncio não encontrado'); continue; }
           const lo = +x.min_discounted_price, hi = +x.max_discounted_price; if (!(hi > 0)) { S.erros.push(x.id + ' sem faixa de preço'); continue; }
