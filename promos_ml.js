@@ -361,7 +361,7 @@ async function reserva(idx) {
       S.criada = r.data; await delay(3000); camps = await lista();
     }
     const d = F.dados()[idx], itens = new Map([...(d?.semPromo || []), ...(d?.comPromo || [])].map(x => [x.id, x]));
-    const pct = async (it, p) => { const m = await cm.margemPreco(F.ml, idx, uid, it, p, 0, erp); return m && !m.erro ? m.pct : null; };
+    const pct = async (it, p) => { const m = await cm.margemPreco(F.ml, idx, uid, it, p, 0, erp); if (m?.erro) throw new Error(m.erro); return m ? m.pct : null; };
     for (const c of camps) {
       const C = { id: c.id, nome: c.name, status: c.status, fim: c.finish_date, candidatos: 0, entrou: 0 }; S.campanhas.push(C);
       let after = null;
@@ -372,8 +372,11 @@ async function reserva(idx) {
         for (const x of L) {
           if (x.status !== 'candidate') { if (x.status === 'pending' || x.status === 'started') S.jaEstava++; continue; }
           C.candidatos++;
-          const it = itens.get(x.id); if (!it) continue;
-          const lo = +x.min_discounted_price, hi = +x.max_discounted_price; if (!(hi > 0)) continue;
+          let it = itens.get(x.id);
+          if (!it) { try { const y = await F.ml(idx, '/items/' + x.id, { attributes: 'id,title,price,listing_type_id,category_id,seller_custom_field,attributes,variations' });
+            if (y?.id) { y._sku = (y.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name || y.seller_custom_field || ''; it = y; itens.set(x.id, y); } } catch (e) {} }
+          if (!it) { S.erros.push(x.id + ' anúncio não encontrado'); continue; }
+          const lo = +x.min_discounted_price, hi = +x.max_discounted_price; if (!(hi > 0)) { S.erros.push(x.id + ' sem faixa de preço'); continue; }
           // menor preço ,99 com margem ≥ 20%: busca binária em cada trecho (acima e abaixo de R$ 79, onde o frete muda)
           let best = null;
           const seg = async (a, b) => {
