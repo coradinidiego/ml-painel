@@ -796,7 +796,7 @@ function pesosAmazonErp(idx) {
       try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} return n; };
     let k = 0;
     for (const sku of skus) {
-      let i = null; for (let t = 0; t < 4 && !i; t++) { try { i = await buscarItem(idx, sku); } catch (e) { await new Promise(r => setTimeout(r, 3000)); } }
+      let i = null; for (let t = 0; t < 3 && !i?.nome; t++) { if (t) await new Promise(r => setTimeout(r, 4000)); try { i = await buscarItem(idx, sku); } catch (e) {} }   // ERP com limite de chamadas: repete antes de dar como não achado
       if (i) { res[z(sku)] = i; st.feitos++;
         if (!i.nome) st.naoAchados.push(sku); else if (!(i.pesoReal > 0)) st.semPeso.push(sku); else if (!(i.pesoCubico > 0)) st.semMedidas.push(sku); }
       await new Promise(r => setTimeout(r, idx === 2 ? 2200 : 700));
