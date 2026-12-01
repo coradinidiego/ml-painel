@@ -2266,6 +2266,13 @@ app.post('/ml/item-criar/:idx', express.json({ limit: '2mb' }), async (req, res)
   } catch (e) { res.status(e.response?.status || 500).json({ erro: e.message, body: e.response?.data }); }
 });
 // Admin: POST cru no Bling v3 em /produtos/... (ex.: vínculo produto x loja: /produtos/lojas). body { path, data }
+// composição dos kits guardada pelo painel (cache do Bling/Tiny) — usada para conferir/restaurar kits
+app.get('/debug/kits/:idx', (req, res) => {
+  if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
+  const idx = parseInt(req.params.idx), f = path.join(DATA, 'apuracao_cache', 'kits_' + idx + '.json');
+  let em = null; try { em = fs.statSync(f).mtime; } catch (e) {}
+  res.json({ em, kits: require('./custos_ml').kits(idx) });
+});
 app.post('/bling/post/:idx', express.json({ limit: '1mb' }), async (req, res) => {
   if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
   const p = String(req.body?.path || ''); if (!/^\/produtos\//.test(p)) return res.status(400).json({ erro: 'path não permitido' });
