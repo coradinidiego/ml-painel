@@ -390,7 +390,7 @@ async function reserva(idx) {
           let feito = false, ult = '';
           for (let t = 0; t < 5 && !feito; t++) {
             try { await F.mlReq(idx, 'post', '/seller-promotions/items/' + x.id + '?app_version=v2', { promotion_id: c.id, promotion_type: 'SELLER_CAMPAIGN', deal_price: best }); feito = true; }
-            catch (e) { ult = JSON.stringify(e.response?.data || e.message).slice(0, 160); const st = e.response?.status; if (st === 429 || /SIBLING|IN_PROCESS|went wrong/i.test(ult) || st >= 500) await delay(3000 * (t + 1)); else break; }
+            catch (e) { ult = JSON.stringify(e.response?.data || e.message).slice(0, 160); const st = e.response?.status; if (st === 429 || st === 409 || /SIBLING|IN_PROCESS|went wrong|capacity/i.test(ult) || st >= 500) await delay(3000 * (t + 1)); else break; }
           }
           if (feito) { C.entrou++; S.entrou++; } else S.erros.push((it._sku || x.id) + ' ' + ult);
           await delay(150);
