@@ -175,6 +175,15 @@ async function ml(idx, path, params) {
     try { const r = await axios.get(url, { headers: { Authorization: 'Bearer ' + token } }); return r.data; }
     catch (e) {
       const st = e.response?.status, dep = st === 403 && /deprecated/i.test(JSON.stringify(e.response?.data || ''));
+      if (t >= 4 && dep && path === '/items' && params?.ids) {
+        // multiget recusado ("Resource deprecated") mesmo depois das repetições: busca um a um no mesmo formato [{code, body}]
+        const out = [];
+        for (const id of String(params.ids).split(',')) {
+          try { out.push({ code: 200, body: await ml(idx, '/items/' + id, params.attributes ? { attributes: params.attributes } : {}) }); }
+          catch (e2) { out.push({ code: e2.response?.status || 500, body: { id, error: e2.message } }); }
+        }
+        return out;
+      }
       if (t >= 4 || !(dep || st === 429 || st >= 500 || !st)) throw e;
       await new Promise(r => setTimeout(r, 1500 * (t + 1)));
     }
