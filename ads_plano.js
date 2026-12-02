@@ -142,8 +142,9 @@ const razaoDe = (motivo, x) => /sem nenhuma venda/.test(motivo || '') ? 'semvend
   : x ? (!x.unidadesAds ? 'semvenda' : (x.margem?.pct ?? 99) < 5 ? 'margem' : (x.lucroAds ?? 0) < 0 ? 'prejuizo' : 'manual') : 'manual';
 function registrarSaida(idx, item, motivo, x) {
   const L = SAIDAS[idx + '|' + item] ||= [], u = L[L.length - 1];
-  if (u && u.tipo === 'saida' && diasDesde(u.data) < 15) return;   // já registrada
-  L.push({ data: diaSP(), tipo: 'saida', razao: razaoDe(motivo, x), motivo: motivo || 'saiu do ADS', margem: x?.margem?.pct ?? null, organicas: x?.organicas ?? null, acos: x?.acos ?? null, custo: x?.custo ?? null });
+  if (u && u.tipo === 'saida' && diasDesde(u.data) < 15) { if (u.pendente && u.data !== diaSP()) { delete u.pendente; gravar(ARQ_SAIDAS, SAIDAS); } return; }   // já registrada (2º dia fora: confirma)
+  // Saída detectada (não pedida pelo painel): o ML pausa o anúncio por instantes ao mudar preço/estoque, então só vale se continuar fora no dia seguinte
+  L.push({ ...(motivo ? {} : { pendente: true }), data: diaSP(), tipo: 'saida', razao: razaoDe(motivo, x), motivo: motivo || 'saiu do ADS', margem: x?.margem?.pct ?? null, organicas: x?.organicas ?? null, acos: x?.acos ?? null, custo: x?.custo ?? null });
   gravar(ARQ_SAIDAS, SAIDAS);
 }
 function registrarVolta(idx, item) { const L = SAIDAS[idx + '|' + item]; if (L) { L.push({ data: diaSP(), tipo: 'volta' }); gravar(ARQ_SAIDAS, SAIDAS); } }
@@ -151,7 +152,7 @@ const NOME_RAZAO = { semvenda: 'gastou sem vender', margem: 'margem baixa', prej
 /** Situação de quem já saiu do ADS: null (nunca saiu / voltou), { quarentena } ou { pode, motivo } */
 function avaliarVolta(idx, x) {
   const L = SAIDAS[idx + '|' + x.id]; if (!L?.length) return null;
-  const u = L[L.length - 1]; if (u.tipo !== 'saida') return null;
+  const u = L[L.length - 1]; if (u.tipo !== 'saida' || u.pendente) return null;
   const mesmas = L.filter(e => e.tipo === 'saida' && e.razao === u.razao).length;
   const prazo = mesmas >= 2 ? 90 : 30, passou = diasDesde(u.data);
   if (passou < prazo) return { quarentena: true, faltam: prazo - passou, prazo, saida: u };
@@ -246,7 +247,8 @@ function planoConta(c, Q, S, L60) {   // Q = 15 dias, S = 7 dias, L60 = { dias, 
     const m = x.margem?.pct, ativo = x.campanha && x.status === 'active', b = base(x), y = b.s || {};
     if (ativo) {
       // voltou ao ADS (pelo painel ou direto no ML, ex.: campanha própria criada): sai da quarentena
-      { const L = SAIDAS[c.idx + '|' + x.id]; if (L?.length && L[L.length - 1].tipo === 'saida') registrarVolta(c.idx, x.id); }
+      { const L = SAIDAS[c.idx + '|' + x.id], u = L?.[L.length - 1];
+        if (u?.tipo === 'saida') { if (u.pendente) { L.pop(); if (!L.length) delete SAIDAS[c.idx + '|' + x.id]; gravar(ARQ_SAIDAS, SAIDAS); } else registrarVolta(c.idx, x.id); } }   // pausa de instantes do ML: não era saída
       if (x.custo >= 5 && !x.unidadesAds) { recs.push({ ...b, tipo: 'remover', peso: x.custo, motivo: `R$ ${x.custo.toFixed(2)} em 15 dias sem nenhuma venda pelo ADS` }); continue; }
       if (m != null && m < 5 && x.custo >= 3 && (x.lucroAds ?? 0) <= 0) { recs.push({ ...b, tipo: 'remover', peso: x.custo, motivo: `margem de ${m}% não comporta ADS (R$ ${x.custo.toFixed(2)} gastos em 15 dias)` }); continue; }
       // cauda: gastou no período longo (60 dias) mais que o lucro de 1 unidade e não vendeu nada pelo ADS
