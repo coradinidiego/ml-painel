@@ -528,7 +528,7 @@ async function igualarTodos(){const m={};D.abas.forEach(a=>a.linhas.forEach(l=>{
 function selos(l){const s=l.selos;if(!s)return '<small>—</small>';const B=[['ml','ML','#ffe600','#333'],['shopee','SP','#ee4d2d','#fff'],['amazon','AZ','#232f3e','#ff9900'],['shein','SH','#000','#fff']];
  return B.filter(b=>b[0] in s).map(([k,t,bg,fg])=>{const v=s[k];const tem=!!v;const tt=k==='ml'&&tem?(v==='sim'?'Mercado Livre':'Mercado Livre — '+v.split('').map(x=>x==='C'?'Clássico':'Premium').join(' + ')):({ml:'Mercado Livre',shopee:'Shopee',amazon:'Amazon',shein:'SHEIN'})[k];
   return '<span title="'+tt+(tem?'':' — não tem anúncio')+'" style="display:inline-block;margin:1px;padding:1px 4px;border-radius:4px;font-size:10.5px;font-weight:700;'+(tem?'background:'+bg+';color:'+fg:'background:#eee;color:#bbb;text-decoration:line-through')+'">'+t+(k==='ml'&&tem&&v!=='sim'?'<sup>'+v+'</sup>':'')+'</span>';}).join('');}
-function siteTag(l){if(!l.precoSiteEm)return '';if(!(l.sites||[]).length)return '<br><small class="sem" title="Conferido em '+dd(l.precoSiteEm)+'">não está no site</small>';const t=l.sites.map(x=>x.onde+(x.tipo?' ('+(x.tipo==='gold_pro'?'Premium':x.tipo==='gold_special'?'Clássico':x.tipo)+')':'')+': '+brl(x.cheio)+(x.promo?' → '+brl(x.promo):'')+(x.status?' · '+x.status:'')).join('\\n');return '<br><small title="Preço do site em '+dd(l.precoSiteEm)+'\\n'+esc(t)+'">site'+(l.sites.length>1?' ('+l.sites.length+' anúncios)':'')+'</small>';}
+function siteTag(l){if(!l.precoSiteEm)return '';if(!(l.sites||[]).length)return '<br><small class="sem" title="Conferido em '+dd(l.precoSiteEm)+'">não está no site</small>';const t=l.sites.map(x=>x.onde+(x.tipo?' ('+(x.tipo==='gold_pro'?'Premium':x.tipo==='gold_special'?'Clássico':x.tipo)+')':'')+': '+brl(x.cheio)+(x.promo?' → '+brl(x.promo):'')+(x.status?' · '+x.status:'')).join('\\n');return '<br><small title="Preço do site em '+dd(l.precoSiteEm)+'\\n'+esc(t)+'">site'+(l.sites.length>1?' ('+l.sites.length+' anúncios)':'')+'</small>'+(l.precoRef?'<br><small style="color:#888" title="Preço de referência da SHEIN (aparece riscado para o cliente)">ref. <s>'+brl(l.precoRef)+'</s></small>':'');}
 async function trocarCod(sku){const v=prompt('Novo código para '+sku+' (vale para todas as abas desta empresa; use o código do '+D.erp+'):',sku);if(v==null||!v.trim()||v.trim()===sku)return;
  const r=await fetch('/precificacao/codigo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({emp:$('emp').value,de:sku,para:v.trim()})}).then(r=>r.json());if(r.erro)return alert(r.erro);
  const aba=A;D=await (await fetch('/precificacao/dados?emp='+$('emp').value)).json();A=aba;render();}
@@ -959,7 +959,10 @@ function conferirSites(idx) {
         if (L.precoPlanilha === undefined) { L.precoPlanilha = L.preco ?? null; L.promoPlanilha = L.promo ?? null; }
         if (!lst.length) { L.preco = null; L.promo = null; L.sites = []; }
         else { const ef = x => x.promo || x.cheio; const at = lst.filter(x => !/paused|inativo|UNLIST|INACTIVE/i.test(x.status || '')); const b = [...(at.length ? at : lst)].sort((a, c) => ef(a) - ef(c))[0];
-          L.preco = b.cheio; L.promo = b.promo; L.sites = lst.slice(0, 12).map(x => ({ onde: x.onde, tipo: x.tipo, cheio: x.cheio, promo: x.promo, status: x.status })); }
+          // SHEIN: o preço de referência (riscado) não é preço de venda — "Preço" é o que o cliente paga (campanha, quando houver); a referência fica só informada
+          if (A.tipo === 'shein') { L.preco = b.promo || b.cheio; L.precoRef = b.promo && b.cheio !== b.promo ? b.cheio : null; if (L.promo != null && L.promo >= L.preco) L.promo = null; }
+          else { L.preco = b.cheio; L.promo = b.promo; delete L.precoRef; }
+          L.sites = lst.slice(0, 12).map(x => ({ onde: x.onde, tipo: x.tipo, cheio: x.cheio, promo: x.promo, status: x.status })); }
         L.precoSiteEm = agora; L.lucro = L.lucroPromo = L.margem = L.margemPromo = null; } }
     // anúncio ativo no site cujo código não está na aba do canal: entra na aba (dados da aba Custos), com o preço do site.
     // Código excluído pelo usuário na aba (🗑) não volta.
@@ -974,7 +977,7 @@ function conferirSites(idx) {
           const lst = lst0.filter(x => ativo(x) && (!t || x.tipo === t)); if (!lst.length) continue;
           const b = B[cod], ef = x => x.promo || x.cheio, m = [...lst].sort((a, c) => ef(a) - ef(c))[0];
           const L = { linha: '—', sku: b?.sku || cod, nome: b?.nome || m.titulo || cod, qtd: b?.qtd || 1, peso: b?.peso ?? null, custo: b?.custo ?? null, custoUn: b?.custoUn ?? null, custoEm: b?.custoEm || null, custoPor: b?.custoPor || null,
-            novo: true, incluidoPor: 'anúncio do site', incluidoEm: agora, preco: m.cheio, promo: m.promo, sites: lst.slice(0, 12).map(x => ({ onde: x.onde, tipo: x.tipo, cheio: x.cheio, promo: x.promo, status: x.status })), precoSiteEm: agora, noSite: true, p: {} };
+            novo: true, incluidoPor: 'anúncio do site', incluidoEm: agora, preco: A.tipo === 'shein' ? (m.promo || m.cheio) : m.cheio, promo: A.tipo === 'shein' ? null : m.promo, precoRef: A.tipo === 'shein' && m.promo && m.cheio !== m.promo ? m.cheio : null, sites: lst.slice(0, 12).map(x => ({ onde: x.onde, tipo: x.tipo, cheio: x.cheio, promo: x.promo, status: x.status })), precoSiteEm: agora, noSite: true, p: {} };
           if (A.tipo === 'ml') { const c = comML[cod], v = c && (t === 'gold_pro' ? c.premium : c.classico); if (v) L.p = { com: v, comPromo: v, comFonte: 'ML ' + (t === 'gold_pro' ? 'Premium' : 'Clássico') + ' — categoria ' + c.cat + ' (' + c.mlb + ')' }; }
           A.linhas.push(L); tem.add(cod); novosPor[A.aba] = (novosPor[A.aba] || 0) + 1;
         } }
