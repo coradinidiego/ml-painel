@@ -1056,7 +1056,7 @@ function rotas(app, deps = {}) {
   let _mtLeg = 0; const leg = () => { try { const m = [0, 1].map(i => { try { return fs.statSync(arq(i)).mtimeMs; } catch (e) { return 0; } }).join('|'); if (m !== _mtLeg) { _mtLeg = m; exportarLegado(); } } catch (e) { console.warn('[precificacao] legado', e.message); } };
   setTimeout(leg, 5000); setInterval(leg, 10 * 60e3);
   // peso do ERP para o frete da Amazon: 1 vez por dia (madrugada, 6 UTC), uma empresa de cada vez
-  setInterval(() => { if (new Date().getUTCHours() !== 6) return; if ([0, 1, 2].some(i => _pesoAz[i]?.rodando)) return; for (const i of [0, 1, 2]) if (!_pesoAz[i] || Date.now() - new Date(_pesoAz[i].inicio).getTime() > 20 * 3600e3) { pesosAmazonErp(i); break; } }, 10 * 60e3);
+  setInterval(() => { if (new Date().getUTCHours() !== 6) return; if ([0, 1, 2].some(i => _pesoAz[i]?.rodando || _pesos[i]?.rodando)) return; for (const i of [0, 1, 2]) if (!_pesoAz[i] || Date.now() - new Date(_pesoAz[i].inicio).getTime() > 20 * 3600e3) { completarPesos(i); pesosAmazonErp(i); break; } }, 10 * 60e3);   // completarPesos: linhas do ML/SHEIN sem peso (itens novos) pegam o peso do ERP
   // conferência diária com os sites (madrugada): uma empresa de cada vez
   setInterval(() => { const h = new Date().getUTCHours(); if (![2, 9, 15, 20].includes(h)) return; if ([0, 1, 2].some(i => _site[i]?.rodando)) return; for (const i of [0, 1, 2]) if (!_site[i] || Date.now() - new Date(_site[i].inicio).getTime() > 4 * 3600e3) { conferirSites(i); break; } }, 10 * 60e3);   // preços dos sites 4x por dia
   const admin = req => !require('./auth').ativo() || !!req.usuario?.admin;
