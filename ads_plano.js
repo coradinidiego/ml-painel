@@ -248,7 +248,7 @@ function planoConta(c, Q, S, L60) {   // Q = 15 dias, S = 7 dias, L60 = { dias, 
     if (ativo) {
       // voltou ao ADS (pelo painel ou direto no ML, ex.: campanha própria criada): sai da quarentena
       { const L = SAIDAS[c.idx + '|' + x.id], u = L?.[L.length - 1];
-        if (u?.tipo === 'saida') { if (u.pendente) { L.pop(); if (!L.length) delete SAIDAS[c.idx + '|' + x.id]; gravar(ARQ_SAIDAS, SAIDAS); } else registrarVolta(c.idx, x.id); } }   // pausa de instantes do ML: não era saída
+        if (u?.tipo === 'saida') { if (u.pendente || (u.data === diaSP() && !/painel|tarefa/.test(u.motivo || ''))) { L.pop(); if (!L.length) delete SAIDAS[c.idx + '|' + x.id]; gravar(ARQ_SAIDAS, SAIDAS); } else registrarVolta(c.idx, x.id); } }   // pausa de instantes do ML: não era saída
       if (x.custo >= 5 && !x.unidadesAds) { recs.push({ ...b, tipo: 'remover', peso: x.custo, motivo: `R$ ${x.custo.toFixed(2)} em 15 dias sem nenhuma venda pelo ADS` }); continue; }
       if (m != null && m < 5 && x.custo >= 3 && (x.lucroAds ?? 0) <= 0) { recs.push({ ...b, tipo: 'remover', peso: x.custo, motivo: `margem de ${m}% não comporta ADS (R$ ${x.custo.toFixed(2)} gastos em 15 dias)` }); continue; }
       // cauda: gastou no período longo (60 dias) mais que o lucro de 1 unidade e não vendeu nada pelo ADS
