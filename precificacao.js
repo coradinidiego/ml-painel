@@ -777,7 +777,11 @@ function completarPesos(idx) {
     const F = fotografia(idx); const skus = new Set();
     for (const A of F.abas) if (A.tipo === 'ml' || A.tipo === 'shein') for (const L of A.linhas) if (!(L.peso > 0) && !(L.pesoRef > 0) && !(L.p?.peso > 0) && !(A.tipo === 'shein' && L.p?.fixo != null)) skus.add(L.sku);
     st.total = skus.size;
-    for (const sku of skus) { try { const i = await buscarItem(idx, sku); if (i.peso > 0) { alterarPeso(idx, sku, i.peso, 'ERP'); st.feitos++; } else st.falta.push(sku); } catch (e) { st.falta.push(sku); } }
+    for (const sku of skus) {   // ERP com limite de chamadas: espaça e repete antes de dar como sem peso
+      let i = null; for (let t = 0; t < 3 && !i?.nome; t++) { if (t) await new Promise(r => setTimeout(r, 4000)); try { i = await buscarItem(idx, sku); } catch (e) {} }
+      if (i?.peso > 0) { alterarPeso(idx, sku, i.peso, 'ERP'); st.feitos++; } else st.falta.push(sku);
+      await new Promise(r => setTimeout(r, idx === 2 ? 2200 : 700));
+    }
   })().catch(e => { st.erro = e.message; }).finally(() => { st.rodando = false; });
   return st;
 }
