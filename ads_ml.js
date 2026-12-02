@@ -133,6 +133,9 @@ async function carregar(idx, dias) {
         cliques: +m.clicks || 0, impressoes: +m.prints || 0, custo, cpc: r2(m.cpc), acos: m.acos != null ? r2(m.acos) : null,
         unidadesAds: un, vendasAds: r2(m.total_amount || ((+m.direct_amount || 0) + (+m.indirect_amount || 0))),
         organicas: +m.organic_units_quantity || 0,
+        // preço que o ADS realmente vendeu (vendas diretas) e a margem nesse preço — pode ser bem diferente do preço de hoje (promoção que acabou/começou)
+        dirU: dU, dirV: r2(dV), precoMedioAds: dU > 0 ? r2(dV / dU) : null,
+        margemReal: dU > 0 && dV > 0 && lucroDireto != null ? Math.round(lucroDireto / dV * 1000) / 10 : null,
         lucroAds: lucroAntes != null ? r2(lucroAntes - custo) : null,
         // lucro total do anúncio = vendas orgânicas × lucro por unidade + lucro das vendas do ADS − gasto do ADS
         lucroOrg: mg.lucro == null ? null : r2((+m.organic_units_quantity || 0) * mg.lucro),

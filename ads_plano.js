@@ -49,7 +49,7 @@ if (!SAIDAS['2|MLB47278842']) { SAIDAS['2|MLB47278842'] = [{ data: '2026-10-30',
 const ARQ_MUD = path.join(DATA, 'apuracao_cache', 'ads_mudancas.json'), ARQ_SNAP = path.join(DATA, 'apuracao_cache', 'ads_camp_snap.json');
 let MUD = ler(ARQ_MUD, []), SNAP = ler(ARQ_SNAP, {});   // MUD: [{ idx, conta, campanha, nome, itens, data, tipo: 'orcamento'|'roas', de, para, origem, antes, depois?, veredito? }]
 const f2 = v => (v < 0 ? '-' : '+') + 'R$ ' + Math.abs(v).toFixed(2).replace('.', ',');
-const metr7 = (k7, luc, lt) => k7 ? { gastoDia: r2(k7.custo / 7), vendasDia: r2(k7.vendas / 7), lucroDia: luc == null ? null : r2(luc / 7), lucroTotalDia: lt == null ? null : r2(lt / 7), roas: k7.custo > 0 ? Math.round(k7.vendas / k7.custo * 10) / 10 : null } : null;
+const metr7 = (k7, luc, lt, pm) => k7 ? { gastoDia: r2(k7.custo / 7), vendasDia: r2(k7.vendas / 7), lucroDia: luc == null ? null : r2(luc / 7), lucroTotalDia: lt == null ? null : r2(lt / 7), roas: k7.custo > 0 ? Math.round(k7.vendas / k7.custo * 10) / 10 : null, precoMedio: pm ?? null } : null;
 // primeira vez: usa a última análise salva como "antes" (pega as mudanças feitas hoje direto no ML)
 if (!Object.keys(SNAP).length && P?.contas) {
   for (const c of P.contas) for (const r of [...(c.recs || []), ...(c.manter || [])]) {
@@ -66,7 +66,7 @@ function registrarMudanca(o) {
   MUD = MUD.filter(x => diasDesde(x.data) <= 60); gravar(ARQ_MUD, MUD);
 }
 /** Compara com a análise anterior: orçamento ou ROAS objetivo diferente = alguém mudou (no painel ou no ML) */
-function detectarMudancas(c, Q, camp7, lucCamp, itensCamp, lucTotCamp, contaLT) {
+function detectarMudancas(c, Q, camp7, lucCamp, itensCamp, lucTotCamp, contaLT, precoCamp = {}) {
   const contaAnt = SNAP['conta|' + c.idx]?.lt ?? null;   // lucro total/dia da conta na análise anterior (controle da sazonalidade)
   for (const k of Q.campanhas) {
     const key = c.idx + '|' + k.id, ant = SNAP[key], roasK = k.acosAlvo ? Math.round(1000 / k.acosAlvo) / 10 : null;
@@ -75,7 +75,7 @@ function detectarMudancas(c, Q, camp7, lucCamp, itensCamp, lucTotCamp, contaLT) 
       if (ant.orcamento != null && k.orcamento != null && Math.abs(ant.orcamento - k.orcamento) >= 0.5) registrarMudanca({ ...base, tipo: 'orcamento', de: ant.orcamento, para: k.orcamento });
       if (ant.roas != null && roasK != null && Math.abs(ant.roas - roasK) >= 0.2) registrarMudanca({ ...base, tipo: 'roas', de: ant.roas, para: roasK });
     }
-    SNAP[key] = { orcamento: k.orcamento ?? null, roas: roasK, m7: metr7(camp7[String(k.id)], lucCamp[k.id], lucTotCamp[k.id]), em: diaSP(), desde: ant ? (ant.desde || null) : (Object.keys(SNAP).some(z => z.startsWith(c.idx + '|')) ? diaSP() : null) };
+    SNAP[key] = { orcamento: k.orcamento ?? null, roas: roasK, m7: metr7(camp7[String(k.id)], lucCamp[k.id], lucTotCamp[k.id], precoCamp[k.id]), em: diaSP(), desde: ant ? (ant.desde || null) : (Object.keys(SNAP).some(z => z.startsWith(c.idx + '|')) ? diaSP() : null) };
   }
   SNAP['conta|' + c.idx] = { lt: contaLT, em: diaSP() };
   gravar(ARQ_SNAP, SNAP);
@@ -83,16 +83,34 @@ function detectarMudancas(c, Q, camp7, lucCamp, itensCamp, lucTotCamp, contaLT) 
 /** Resultado das mudanças com 14 a 45 dias: antes (7 dias anteriores à mudança) × depois (últimos 7 dias).
  *  Mede pelo LUCRO TOTAL do anúncio (orgânico + ADS − gasto), descontando o que a conta inteira variou no período (sazonalidade, Black Friday).
  *  Mudanças antigas, sem o lucro total gravado, seguem pelo lucro do ADS. */
-function avaliarMudancas(c, Q, camp7, lucCamp, lucTotCamp, contaLT) {
+/** Datas do ML em que a comparação antes × depois não vale (demanda e preço fora do normal) */
+const EVENTOS = [['2026-11-23', '2026-11-30', 'Black Friday'], ['2026-12-10', '2026-12-13', '12.12'], ['2026-12-18', '2026-12-24', 'Natal']];
+const eventoEm = (ini, fim) => (EVENTOS.find(([a, b]) => ini <= b && fim >= a) || [])[2] || null;
+const somaDias = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+function avaliarMudancas(c, Q, camp7, lucCamp, lucTotCamp, contaLT, precoCamp = {}) {
   const out = [], empate = {};
+  // Uma mudança por campanha: só a MAIS RECENTE é julgada (as anteriores foram substituídas por ela e já não existem no ML).
+  // Mudar várias vezes e julgar cada uma contra os mesmos 7 dias de hoje gerava 3 "voltar" para a mesma campanha.
+  const ultima = {};
+  for (const m of MUD.filter(x => x.idx === c.idx)) { const k = String(m.campanha); if (!ultima[k] || m.data > ultima[k].data) ultima[k] = m; }
+  const anterioresDe = m => MUD.filter(x => x.idx === c.idx && String(x.campanha) === String(m.campanha) && x !== m && diasDesde(x.data) <= 60).sort((a, b) => a.data < b.data ? -1 : 1)
+    .map(x => ({ data: x.data, tipo: x.tipo, de: x.de, para: x.para }));
   for (const x of Q.itens) if (x.campanha && x.margem?.pct > 0) empate[x.campanha.id] = Math.max(empate[x.campanha.id] || 0, 100 / x.margem.pct);
-  for (const m of MUD.filter(x => x.idx === c.idx)) {
+  for (const m of Object.values(ultima)) {
     const d = diasDesde(m.data); if (d < ESPERA || d > 45 || !m.antes) continue;
     const k = Q.campanhas.find(k => String(k.id) === String(m.campanha));
-    const dep = metr7(camp7[String(m.campanha)], lucCamp[m.campanha], lucTotCamp[m.campanha]); if (!dep) continue;
+    const dep = metr7(camp7[String(m.campanha)], lucCamp[m.campanha], lucTotCamp[m.campanha], precoCamp[m.campanha]); if (!dep) continue;
     const A = m.antes, dl = (dep.lucroDia ?? 0) - (A.lucroDia ?? 0), dv = dep.vendasDia - A.vendasDia, emp = empate[m.campanha];
     let ver, acao = null;
-    if (A.lucroTotalDia != null && dep.lucroTotalDia != null) {
+    const anteriores = anterioresDe(m), hoje = diaSP();
+    // confundidores: comparar 7 dias normais com 7 dias de Black Friday, ou com o preço do anúncio diferente, não diz nada sobre a mudança
+    const evAntes = eventoEm(somaDias(m.data, -7), somaDias(m.data, -1)), evDepois = eventoEm(somaDias(hoje, -7), somaDias(hoje, -1));
+    const pA = A.precoMedio, pD = dep.precoMedio, precoMudou = pA > 0 && pD > 0 && Math.abs(pD - pA) / pA > 0.05;
+    const fatorCru = A.contaLT > 0 && contaLT > 0 ? contaLT / A.contaLT : 1;
+    if (precoMudou) ver = { ok: null, txt: `inconclusivo: o preço médio vendido mudou de R$ ${pA.toFixed(2)} para R$ ${pD.toFixed(2)} entre o antes e o depois — a diferença de resultado é do preço, não da mudança de ${m.tipo === 'orcamento' ? 'orçamento' : 'ROAS'}` };
+    else if (evDepois && !evAntes || evAntes && !evDepois) ver = { ok: null, txt: `inconclusivo: ${evDepois || evAntes} caiu dentro de um dos períodos comparados — esperar 7 dias normais para julgar` };
+    else if (fatorCru > 2 || fatorCru < 0.5) ver = { ok: null, txt: `inconclusivo: a conta inteira variou ${Math.round((fatorCru - 1) * 100)}% no período (sazonalidade) — não dá para isolar o efeito da mudança` };
+    else if (A.lucroTotalDia != null && dep.lucroTotalDia != null) {
       if ((A.gastoDia || 0) < 1 && (dep.gastoDia || 0) < 1) ver = { ok: null, txt: 'gasto abaixo de R$ 1/dia antes e depois — sem efeito mensurável' };
       else {
         const fator = A.contaLT > 0 && contaLT > 0 ? Math.max(0.5, Math.min(2, contaLT / A.contaLT)) : 1;
@@ -111,7 +129,8 @@ function avaliarMudancas(c, Q, camp7, lucCamp, lucTotCamp, contaLT) {
       else if (m.para > m.de && A.vendasDia > 0 && dep.vendasDia < A.vendasDia * 0.5) ver = { ok: false, txt: `ROAS objetivo alto travou as entregas: vendas pelo ADS caíram ${Math.round((1 - dep.vendasDia / A.vendasDia) * 100)}% e o lucro mudou ${f2(dl)}/dia — considerar voltar um pouco` };
       else ver = { ok: null, txt: `lucro ${f2(dl)}/dia, ROAS real ${A.roas ?? '—'}x → ${dep.roas ?? '—'}x — acompanhar` };
     }
-    out.push({ ...m, dias: d, depois: dep, veredito: ver, acao, atual: k ? { orcamento: k.orcamento, roas: k.acosAlvo ? Math.round(1000 / k.acosAlvo) / 10 : null } : null });
+    if (acao && anteriores.length) acao.sequencia = anteriores.length + 1;
+    out.push({ ...m, dias: d, depois: dep, veredito: ver, acao, anteriores, atual: k ? { orcamento: k.orcamento, roas: k.acosAlvo ? Math.round(1000 / k.acosAlvo) / 10 : null } : null });
   }
   return out.sort((a, b) => (a.veredito.ok === false ? 0 : a.veredito.ok == null ? 1 : 2) - (b.veredito.ok === false ? 0 : b.veredito.ok == null ? 1 : 2));
 }
@@ -151,6 +170,42 @@ const acosAlvo = m => Math.max(ACOS_MIN, Math.min(30, Math.floor(m / 2)));   // 
 
 /** % do lucro das vendas do ADS que o próprio ADS consumiu: gasto ÷ (lucro depois do ADS + gasto) */
 const pctAds = L => { const g = L.reduce((a, x) => a + (x.lucroAds != null ? x.custo : 0), 0), l = L.reduce((a, x) => a + (x.lucroAds || 0), 0); return g + l > 0 ? Math.round(g / (g + l) * 100) : null; };
+
+/** Uma ação por campanha. Regras (boa prática de PPC: uma mudança de cada vez, julgada depois do prazo):
+ *  1. "Resultado da mudança" que piorou e tem o que reverter MANDA sobre as outras sugestões da mesma campanha:
+ *     - se antes da mudança a campanha dava lucro, a ação é VOLTAR ao que era (rec 'reverter'), não tirar do ADS nem mexer em outra coisa;
+ *     - se antes também dava prejuízo, voltar não resolve: fica a sugestão de tirar e o resultado perde o botão.
+ *  2. Duas sugestões de ajuste (ROAS/orçamento) para a mesma campanha: fica só a de maior prioridade. */
+function consolidar(recs, resultados, ok) {
+  const campDe = r => r.campanha?.id != null ? String(r.campanha.id) : null;
+  for (const m of resultados) {
+    if (!m.acao) continue;
+    const k = String(m.campanha), daCamp = recs.filter(r => campDe(r) === k);
+    if (!daCamp.length) continue;
+    const antesLucro = (m.antes?.lucroTotalDia ?? m.antes?.lucroDia ?? 0) > 0;
+    const val = m.tipo === 'orcamento' ? `orçamento R$ ${m.de} → R$ ${m.para}/dia` : `ROAS ${String(m.de).replace('.', ',')}x → ${String(m.para).replace('.', ',')}x`;
+    const seq = m.anteriores?.length ? ` (${m.anteriores.length + 1}ª mudança seguida desde ${m.anteriores[0].data.split('-').reverse().slice(0, 2).join('/')})` : '';
+    if (antesLucro) {
+      const base = daCamp[0], i = recs.indexOf(base);
+      const sug = m.acao.budget ? { budget: m.acao.budget } : { acos_target: m.acao.acos_target, roas: m.acao.roas };
+      recs[i] = { ...base, tipo: 'reverter', peso: 1e6, sugestao: sug, mudanca: { tipo: m.tipo, de: m.de, para: m.para, data: m.data },
+        motivo: `a mudança de ${m.data.split('-').reverse().slice(0, 2).join('/')} (${val})${seq} piorou: lucro ${m.antes.lucroTotalDia != null ? 'total' : 'do ADS'} R$ ${(m.antes.lucroTotalDia ?? m.antes.lucroDia).toFixed(2)} → R$ ${(m.depois.lucroTotalDia ?? m.depois.lucroDia).toFixed(2)}/dia — antes dela dava lucro, então voltar ao que era vem antes de tirar ou ajustar outra coisa` + (daCamp.some(r => r.tipo === 'remover') ? ' (sugestão de tirar do ADS retirada)' : '') };
+      for (const r of daCamp.slice(1)) recs.splice(recs.indexOf(r), 1);
+      m.acao = null; m.veredito.txt += ' → ação em "Voltar a mudança"';
+    } else {
+      m.acao = null; m.veredito.txt += ' — voltar não resolve: antes da mudança também não dava lucro; a ação está nas sugestões da campanha';
+    }
+  }
+  // uma sugestão de ajuste por campanha
+  const vistos = {};
+  for (const r of [...recs].sort((a, b) => ({ reverter: 0, acos: 1, apertar: 2, orcamento: 3 }[a.tipo] ?? 9) - ({ reverter: 0, acos: 1, apertar: 2, orcamento: 3 }[b.tipo] ?? 9))) {
+    if (!['reverter', 'acos', 'apertar', 'orcamento'].includes(r.tipo)) continue;
+    const k = campDe(r); if (!k) continue;
+    if (vistos[k]) recs.splice(recs.indexOf(r), 1); else vistos[k] = r.tipo;
+  }
+  // "remover" de um item cuja campanha já tem ajuste/reversão: o ajuste vale para a campanha inteira — remover fica para depois do prazo
+  for (const r of [...recs]) if (r.tipo === 'remover' && vistos[campDe(r)] && vistos[campDe(r)] !== 'remover') { recs.splice(recs.indexOf(r), 1); ok.push({ ...r, tipo: 'manter', peso: 0, nota: `${r.motivo} — a campanha já tem uma ação sugerida (${vistos[campDe(r)]}); reavaliar depois dela` }); }
+}
 
 async function pronto(idx, dias, forcar) {
   let e = A.estado(idx, dias);
@@ -201,9 +256,19 @@ function planoConta(c, Q, S, L60) {   // Q = 15 dias, S = 7 dias, L60 = { dias, 
       const incoerente = x.acos != null && m != null && x.acos < m * 0.7;
       if (x.lucroAds != null && x.lucroAds < -5 && (y.lucro ?? 0) <= 0 && !incoerente && emAprendizagem(b.campanha)) continue;   // acabou de ser ajustada: espera o efeito
       if (x.lucroAds != null && x.lucroAds < -5 && (y.lucro ?? 0) <= 0 && !incoerente) {
+        // O lucro do ADS é calculado no preço que REALMENTE vendeu; a margem e o "empate" do anúncio são no preço de hoje.
+        // Quando o preço mudou (promoção que acabou ou começou), os dois contam histórias diferentes — explica e projeta no preço de hoje.
+        const pm = x.precoMedioAds, precoMudou = pm > 0 && x.preco > 0 && x.dirU >= 3 && Math.abs(pm - x.preco) / x.preco > 0.05;
+        const lucroHoje = x.margem?.lucro != null ? r2(x.unidadesAds * x.margem.lucro - x.custo) : null;   // mesmas vendas, no preço de hoje
+        const realTxt = pm > 0 ? ` — vendeu a R$ ${pm.toFixed(2)} em média (margem real ${x.margemReal ?? '?'}%, empate ${roas(x.margemReal)})` : '';
+        if (precoMudou && lucroHoje != null && lucroHoje > 0) {
+          // no preço de hoje as mesmas vendas dariam lucro: não tira — espera 7 dias de vendas no preço novo (mesma regra da aprendizagem)
+          ok.push({ ...b, tipo: 'manter', peso: 0, nota: `prejuízo de R$ ${(-x.lucroAds).toFixed(2)} em 15 dias${realTxt}; desde a troca de preço vende a R$ ${x.preco.toFixed(2)} (margem ${m}%, empate ${roas(m)}) e o ROAS real de ${roas(x.acos)} cobre: as mesmas vendas dariam R$ ${lucroHoje.toFixed(2)} → manter e reavaliar em 7 dias` });
+          continue;
+        }
         const alvo = m != null ? acosAlvo(m) : null;
         if (b.campanha?.individual && alvo && m >= 8 && (b.campanha.acosAlvo == null || b.campanha.acosAlvo > alvo)) recs.push({ ...b, tipo: 'acos', peso: -x.lucroAds, sugestao: { acos_target: alvo }, motivo: `prejuízo de R$ ${(-x.lucroAds).toFixed(2)} em 15 dias (ROAS ${roas(x.acos)} · precisa de ${roas(m)} só para empatar com a margem de ${m}%)` });
-        else recs.push({ ...b, tipo: 'remover', peso: -x.lucroAds, motivo: `prejuízo de R$ ${(-x.lucroAds).toFixed(2)} em 15 dias (ROAS ${roas(x.acos)} · empate em ${roas(m)})` + (b.campanha && !b.campanha.individual ? ' — está numa campanha com outros anúncios, não dá para ajustar só ele' : '') });
+        else recs.push({ ...b, tipo: 'remover', peso: -x.lucroAds, motivo: `prejuízo de R$ ${(-x.lucroAds).toFixed(2)} em 15 dias (ROAS ${roas(x.acos)}${precoMudou ? realTxt + `; no preço de hoje, R$ ${x.preco.toFixed(2)}, o empate é ${roas(m)} e as mesmas vendas ainda dariam R$ ${(lucroHoje ?? 0).toFixed(2)}` : ` · empate em ${roas(m)}`})` + (b.campanha && !b.campanha.individual ? ' — está numa campanha com outros anúncios, não dá para ajustar só ele' : '') });
         continue;
       }
       if (b.campanha?.individual && m != null && b.campanha.acosAlvo != null && b.campanha.acosAlvo > m && x.custo >= 1) {
@@ -254,15 +319,18 @@ function planoConta(c, Q, S, L60) {   // Q = 15 dias, S = 7 dias, L60 = { dias, 
   const lucCamp = {}, itensCamp = {}, lucTotCamp = {};
   for (const [id, its] of Object.entries(naCamp)) { lucCamp[id] = its.reduce((a, x) => a + (s7[x.id]?.lucroAds || 0), 0); lucTotCamp[id] = its.reduce((a, x) => a + (s7[x.id]?.lucroTotal || 0), 0); itensCamp[id] = its.map(x => x.id); }
   const contaLT = r2(S.itens.reduce((a, x) => a + (x.lucroTotal || 0), 0) / 7);   // lucro total/dia da conta (7 dias): controle da sazonalidade
-  const resultados = avaliarMudancas(c, Q, camp7, lucCamp, lucTotCamp, contaLT);
-  detectarMudancas(c, Q, camp7, lucCamp, itensCamp, lucTotCamp, contaLT);
+  const precoCamp = {};   // preço médio realmente vendido pelo ADS na campanha (7 dias) — para saber se o antes × depois compara o mesmo preço
+  for (const [id, its] of Object.entries(naCamp)) { const u = its.reduce((a, x) => a + (s7[x.id]?.dirU || 0), 0), v = its.reduce((a, x) => a + (s7[x.id]?.dirV || 0), 0); if (u >= 3) precoCamp[id] = r2(v / u); }
+  const resultados = avaliarMudancas(c, Q, camp7, lucCamp, lucTotCamp, contaLT, precoCamp);
+  detectarMudancas(c, Q, camp7, lucCamp, itensCamp, lucTotCamp, contaLT, precoCamp);
+  consolidar(recs, resultados, ok);
   const acompanhando = MUD.filter(x => x.idx === c.idx && diasDesde(x.data) < ESPERA).map(x => ({ ...x, faltam: ESPERA - diasDesde(x.data) }));
-  const ord = { remover: 0, acos: 1, apertar: 2, orcamento: 3, criar: 4, voltar: 5 };
+  const ord = { reverter: 0, remover: 1, acos: 2, apertar: 3, orcamento: 4, criar: 5, voltar: 6 };
   recs.sort((a, b) => ord[a.tipo] - ord[b.tipo] || b.peso - a.peso);
   const soma = (L, f) => r2(L.reduce((a, x) => a + (f(x) || 0), 0));
   const atv = Q.itens.filter(x => x.campanha && x.status === 'active');
   return {
-    conta: c.nome, idx: c.idx, recs, manter: ok.sort((a, b) => b.peso - a.peso).slice(0, 30), quarentena: quarentena.sort((a, b) => a.faltam - b.faltam), resultados, acompanhando, aprendizagem: Object.values(aprendendo).sort((a, b) => a.faltam - b.faltam),
+    conta: c.nome, idx: c.idx, recs, observar: ok.filter(r => r.nota), manter: ok.filter(r => !r.nota).sort((a, b) => b.peso - a.peso).slice(0, 30), quarentena: quarentena.sort((a, b) => a.faltam - b.faltam), resultados, acompanhando, aprendizagem: Object.values(aprendendo).sort((a, b) => a.faltam - b.faltam),
     resumo: { custo15: soma(Q.itens, x => x.custo), vendas15: soma(Q.itens, x => x.vendasAds), lucro15: soma(Q.itens.filter(x => x.lucroAds != null), x => x.lucroAds),
       custo7: soma(S.itens, x => x.custo), vendas7: soma(S.itens, x => x.vendasAds), lucro7: soma(S.itens.filter(x => x.lucroAds != null), x => x.lucroAds),
       lucroTotal15: soma(Q.itens, x => x.lucroTotal), lucroTotal7: soma(S.itens, x => x.lucroTotal),
