@@ -97,7 +97,9 @@ async function enviar(idx, lista) {
   const tok = token(idx); if (!tok) throw new Error(`falta a variável ${TOKENS[idx]} no Railway`);
   const itens = (lista || []).filter(x => x?.sku && +x.custo > 0).slice(0, 200), out = [];
   for (const x of itens) {
-    const body = { custo: r2(+x.custo) }; if (x.imposto != null) body.imposto = +x.imposto;
+    // imposto: sempre o da empresa (Zagodini 11 / Com Amor de Mãe 8 / Lufe 5), salvo se vier um explícito
+    const imp = x.imposto != null ? +x.imposto : Math.round(custos.aliquota(idx) * 1000) / 10;
+    const body = { custo: r2(+x.custo), imposto: imp };
     let o;
     for (let i = 0; i < 5; i++) {   // "Too Many Requests": tenta de novo
       try {
