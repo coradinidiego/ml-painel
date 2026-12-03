@@ -614,6 +614,12 @@ carregar();
 
 // ─── Alterar custo (grava no ERP) ──────────────────────────────────────────
 const ARQ_ED = path.join(DIR, 'edicoes.json');
+/** Maior preço do item entre os canais da precificação (preço cheio informado ou, na falta, o "preço p/ meta"), sem o ML Premium */
+function maiorPrecoSites(idx, sku) {
+  const F = fotografia(idx); if (!F) return 0; const z = v => K(v).replace(/^0+(?=.)/, ''); let m = 0;
+  for (const A of F.abas) { if (A.tipo === 'base' || /premium/i.test(A.aba)) continue; for (const L of A.linhas) if (z(L.sku) === z(sku)) { const p = L.preco > 0 ? L.preco : (L.precoMeta > 0 ? L.precoMeta : 0); if (p > m) m = p; } }
+  return r2(m);
+}
 async function gravarCusto(idx, sku, custo, quem) {
   sku = K(sku); if (!sku) throw new Error('código vazio');
   if (!(custo > 0) || custo > 100000) throw new Error('custo inválido');
@@ -637,7 +643,7 @@ async function gravarCusto(idx, sku, custo, quem) {
     for (const k of ['id_produto_pai', 'data_criacao', 'imagens_externas', 'mapeamentos', 'preco_custo_medio', 'tipoEmbalagem', 'alturaEmbalagem', 'comprimentoEmbalagem', 'larguraEmbalagem', 'diametroEmbalagem']) delete prod[k];
     // o alterar exige preço de venda > 0 (erro 31 "O preço do produto deve ser informado"); componente sem preço cadastrado recebe o próprio custo
     let precoDefinido = null;
-    if (!(num(ob.preco) > 0)) { prod.preco = custo; precoDefinido = custo; }
+    if (!(num(ob.preco) > 0)) { prod.preco = maiorPrecoSites(idx, sku) || custo; precoDefinido = prod.preco; }
     const r = await tiny.chamar('produto.alterar.php', { produto: JSON.stringify({ produtos: [{ produto: { sequencia: '1', ...prod } }] }) });
     const st = r.registros?.[0]?.registro || r.registros?.registro;
     if (st && st.status && st.status !== 'OK') throw new Error('Tiny recusou: ' + JSON.stringify(st.erros || st).slice(0, 200));
@@ -646,7 +652,7 @@ async function gravarCusto(idx, sku, custo, quem) {
     const mud = ['alturaEmbalagem', 'comprimentoEmbalagem', 'larguraEmbalagem', 'peso_liquido', 'peso_bruto', 'descricao_complementar', 'idProdutoPai', 'gtin', 'preco']
       .filter(k => String(ob[k] ?? '') !== String(dep[k] ?? '')).concat((ob.anexos || []).length !== (dep.anexos || []).length ? ['anexos'] : []);
     if (mud.length) console.warn('[precificacao] ATENÇÃO Tiny ' + sku + ': mudou ' + mud.join(', ') + ' ao alterar o custo');
-    if (precoDefinido != null) console.warn('[precificacao] Tiny ' + sku + ' estava sem preço de venda; gravado preco=' + precoDefinido + ' (igual ao custo) para o Tiny aceitar a alteração');
+    if (precoDefinido != null) console.warn('[precificacao] Tiny ' + sku + ' estava sem preço de venda; gravado preco=' + precoDefinido + ' (maior preço dos sites, ou o custo) para o Tiny aceitar a alteração');
   } else {
     const c0 = require('./bling').client(idx);
     const tenta = async (m, ...a) => { for (let i = 0; ; i++) { try { return await c0[m](...a); } catch (e) { if (e.response?.status === 429 && i < 8) { await new Promise(r => setTimeout(r, 700)); continue; } throw e; } } };
