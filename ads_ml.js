@@ -116,7 +116,10 @@ async function carregar(idx, dias) {
       let preco = it ? (it.sale_amount && it.sale_amount < (it.regular_amount || it.original_price || it.price) ? it.sale_amount : it.price) : (+a.price || 0);
       // anúncio que a lista do painel ainda não carregou (logo depois de reiniciar): it.price é o preço cheio, sem a promoção → usa o preço médio vendido no período
       if (it?._semPainel) { const uR = (+m.direct_units_quantity || 0) + (+m.organic_units_quantity || 0), vR = (+m.direct_amount || 0) + (+m.organic_units_amount || 0); if (uR > 0 && vR > 0) preco = r2(vR / uR); }
-      const mg = it ? await cm.margemPreco(F.ml, idx, uid, it, preco, 0, erp) : { erro: 'anúncio fora da lista do painel' };
+      // rebate do ML (campanha com co-participação, ex. "Com redução de tarifas"): entra no lucro, como na venda real
+      let rebate = 0;
+      if (it) { try { const c = (await cm.campanhasML(F.ml, idx, it.id)).find(x => x.status === 'ativa' && Math.abs(x.preco - preco) < 0.05); if (c) rebate = c.valor; } catch (e) {} }
+      const mg = it ? await cm.margemPreco(F.ml, idx, uid, it, preco, rebate, erp) : { erro: 'anúncio fora da lista do painel' };
       const un = (+m.units_quantity || ((+m.direct_units_quantity || 0) + (+m.indirect_units_quantity || 0)));
       const custo = r2(m.cost);
       // lucro das vendas do ADS:
@@ -124,7 +127,7 @@ async function carregar(idx, dias) {
       //  indiretas (o comprador clicou no ADS e levou OUTRO produto seu): receita × margem média conservadora (MARGEM_INDIRETA)
       const dU = +m.direct_units_quantity || 0, dV = +m.direct_amount || 0, iV = +m.indirect_amount || 0;
       const lucroDireto = mg.lucro == null ? null : !dU ? 0 : dV > 0 && mg.preco > 0
-        ? dV * (1 - (mg.tarifa + mg.imposto) / mg.preco) - dU * (mg.custo + mg.frete + mg.embalagem) : dU * mg.lucro;
+        ? dV * (1 - (mg.tarifa + mg.imposto) / mg.preco) - dU * (mg.custo + mg.frete + mg.embalagem - (mg.rebate || 0)) : dU * mg.lucro;
       const lucroAntes = lucroDireto == null ? null : r2(lucroDireto + iV * MARGEM_INDIRETA);
       out.push({ id: a.item_id, titulo: a.title || it?.title, thumb: a.thumbnail || it?.thumbnail, link: a.permalink || it?.permalink, sku: it?._sku || '',
         status: a.status, campanha: a.campaign_id ? { id: a.campaign_id, nome: nomeCamp[String(a.campaign_id)] || ('#' + a.campaign_id) } : null,

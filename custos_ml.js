@@ -418,4 +418,4 @@ function setCustoErp(idx, sku, v) {
 }
 function recarregarErp(idx) { if (_erp[idx]) _erp[idx].ts = 0; }
 
-module.exports = { setCustoErp, salvarKits, kits, custoKit, custosNaData, historico, salvarHistorico, PLANILHAS, fixosCanal, recarregarErp, calcularMargens, margemPreco, custoSku, custosConta, custosErp, custoComFonte, aliquota };
+module.exports = { campanhasML, setCustoErp, salvarKits, kits, custoKit, custosNaData, historico, salvarHistorico, PLANILHAS, fixosCanal, recarregarErp, calcularMargens, margemPreco, custoSku, custosConta, custosErp, custoComFonte, aliquota };
