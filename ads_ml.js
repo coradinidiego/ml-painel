@@ -119,7 +119,19 @@ async function carregar(idx, dias) {
       // rebate do ML (campanha com co-participação, ex. "Com redução de tarifas"): entra no lucro, como na venda real
       let rebate = 0;
       if (it) { try { const c = (await cm.campanhasML(F.ml, idx, it.id)).find(x => x.status === 'ativa' && Math.abs(x.preco - preco) < 0.05); if (c) rebate = c.valor; } catch (e) {} }
-      const mg = it ? await cm.margemPreco(F.ml, idx, uid, it, preco, rebate, erp) : { erro: 'anúncio fora da lista do painel' };
+      let mg = it ? await cm.margemPreco(F.ml, idx, uid, it, preco, rebate, erp) : { erro: 'anúncio fora da lista do painel' };
+      // margem apertada: confirma o preço de venda atual direto no ML (o preço do painel pode estar de uma promoção que já acabou, ex. Black Friday)
+      if (it && mg.pct != null && mg.pct < 8) {
+        try {
+          const sp = await F.ml(idx, '/items/' + it.id + '/sale_price', { context: 'channel_marketplace' });
+          const live = +sp?.amount || 0;
+          if (live > 0 && Math.abs(live - preco) / preco > 0.01) {
+            preco = r2(live); rebate = 0;
+            try { const c = (await cm.campanhasML(F.ml, idx, it.id)).find(x => x.status === 'ativa' && Math.abs(x.preco - preco) < 0.05); if (c) rebate = c.valor; } catch (e) {}
+            mg = await cm.margemPreco(F.ml, idx, uid, it, preco, rebate, erp);
+          }
+        } catch (e) {}
+      }
       const un = (+m.units_quantity || ((+m.direct_units_quantity || 0) + (+m.indirect_units_quantity || 0)));
       const custo = r2(m.cost);
       // lucro das vendas do ADS:
