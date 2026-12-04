@@ -92,6 +92,8 @@ async function opcoesItem(idx, uid, it, cat, erp) {
       // já ativa/programada com preço do vendedor: dá para mudar o preço (PUT na mesma promoção)
       podeEditar: ['started', 'pending'].includes(p.status) && EDITA.has(p.type) };
     if (o.podeEditar && !o.faixa) o.faixa = [r2(Math.max(1, orig * 0.2)), r2(orig * 0.99)];
+    // desconto próprio: o ML exige no mínimo 5% de desconto sobre o preço cheio (MINIMUM_DISCOUNT_PERCENT)
+    if (o.tipo === 'PRICE_DISCOUNT' && o.faixa) { const teto = Math.floor(orig * 95 + 1e-6) / 100; if (o.faixa[1] > teto) o.faixa = [Math.min(o.faixa[0], teto), teto]; }
     if (cat) o.catalogo = cat.status === 'winning' ? (cat.s2price ? (preco < cat.s2price ? 'continua ganhando' : 'pode perder') : 'continua ganhando') : (cat.ptw ? (preco <= cat.ptw + 0.001 ? 'passa a ganhar' : 'continua perdendo') : null);
     if (o.id && (!o.inicio || !o.fim)) { const d = await datasPromo(idx, o.id, p.type); o.inicio ||= d.inicio; o.fim ||= d.fim; }
     opcoes.push(o);
@@ -100,9 +102,9 @@ async function opcoesItem(idx, uid, it, cat, erp) {
   if (!ativa && !opcoes.some(o => o.tipo === 'PRICE_DISCOUNT')) {
     const cheio = +(it.regular_amount || it.original_price || it.price) || 0;
     if (cheio > 0) {
-      const preco = r2(cheio * 0.95);
+      const preco = Math.floor(cheio * 95 + 1e-6) / 100;
       opcoes.push({ id: null, ref: null, tipo: 'PRICE_DISCOUNT', tipoNome: NOME_TIPO.PRICE_DISCOUNT, nome: 'Desconto próprio (escolha o %)', status: 'candidate', situacao: 'disponível',
-        preco, original: cheio, meliPct: 0, rebate: 0, faixa: [r2(cheio * 0.2), r2(cheio * 0.95)], fim: null, m: await cm.margemPreco(F.ml, idx, uid, it, preco, 0, erp), podeEntrar: true, livre: true });
+        preco, original: cheio, meliPct: 0, rebate: 0, faixa: [r2(cheio * 0.2), Math.floor(cheio * 95 + 1e-6) / 100], fim: null, m: await cm.margemPreco(F.ml, idx, uid, it, preco, 0, erp), podeEntrar: true, livre: true });
     }
   }
   for (const o of opcoes) if (o.faixa && o.status === 'candidate' && ENTRA[o.tipo] && 'deal_price' in ENTRA[o.tipo]({ ...o })) o.livre = true;   // preço aberto dentro da faixa
@@ -351,6 +353,8 @@ function erroPromo(e, idx, itemId) {
   const x = (ST[idx]?.itens || []).find(y => y.id === itemId), hoje = x?.precoAtual ? `R$ ${(+x.precoAtual).toFixed(2).replace('.', ',')}` : null;
   if (/CREDIBILITY_DISCOUNTED_PRICE|not credible/i.test(bruto))
     return { erro: `o ML não considera esse preço um desconto de verdade: ele precisa ser MENOR que o preço que o anúncio praticou nos últimos dias${hoje ? ` (hoje está saindo a ${hoje}${x?.ativa?.nome ? ', na promoção "' + x.ativa.nome + '"' : ''})` : ''}. Digite um preço abaixo disso ou deixe o anúncio na promoção em que já está.`, detalhe: null };
+  if (/MINIMUM_DISCOUNT_PERCENT/i.test(bruto))
+    return { erro: 'o ML exige no mínimo 5% de desconto sobre o preço cheio no desconto próprio. Use 5% ou mais, ou entre numa campanha que aceite esse preço.', detalhe: null };
   return { erro: d?.message || d?.error || e.message, detalhe: d?.cause || null };
 }
 
