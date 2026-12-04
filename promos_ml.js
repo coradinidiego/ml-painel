@@ -35,6 +35,12 @@ const ENTRA = {
 };
 // data no horário de Brasília sem fuso (formato que o ML pede nas promoções): 2026-11-11T09:20:00
 const horaBR = (t = Date.now()) => new Date(t - 3 * 3600e3).toISOString().slice(0, 19);
+// fim de um desconto próprio que vai ser reenviado ao ML: mantém o fim atual só se ainda estiver no futuro (o ML recusa
+// "end_date cannot be ..." quando o desconto já venceu); senão, 30 dias a partir de agora. O ML devolve a data em UTC (Z).
+function fimDesconto(fim) {
+  const t = fim ? Date.parse(/Z$|[+-]\d\d:\d\d$/.test(fim) ? fim : String(fim).slice(0, 19) + '-03:00') : NaN;
+  return t > Date.now() + 3600e3 ? horaBR(t) : horaBR(Date.now() + 30 * 864e5);
+}
 const EDITA = new Set(['DEAL', 'SELLER_CAMPAIGN', 'PRICE_DISCOUNT']);   // promoções com preço escolhido pelo vendedor
 const IGNORAR = new Set(['SELLER_COUPON_CAMPAIGN', 'VOLUME']);   // cupom e "leve mais" não mudam o preço do anúncio
 const STATUS = { candidate: 'disponível', pending: 'programada', started: 'ativa' };
@@ -319,7 +325,7 @@ async function editar(idx, itemId, i, preco) {
   const p = precoEscolhido(o, preco);
   const body = o.tipo === 'PRICE_DISCOUNT'
     // o ML exige as duas datas, no horário local (sem fuso); desconto já ativo: começa agora e mantém o fim
-    ? { promotion_type: 'PRICE_DISCOUNT', deal_price: p, start_date: o.status === 'pending' && o.inicio ? String(o.inicio).slice(0, 19) : horaBR(), finish_date: o.fim ? String(o.fim).slice(0, 19) : horaBR(Date.now() + 30 * 864e5) }
+    ? { promotion_type: 'PRICE_DISCOUNT', deal_price: p, start_date: o.status === 'pending' && o.inicio ? String(o.inicio).slice(0, 19) : horaBR(), finish_date: fimDesconto(o.fim) }
     : { promotion_id: o.id, promotion_type: o.tipo, deal_price: p };
   let r;
   if (o.tipo === 'PRICE_DISCOUNT') r = await trocarDescontoProprio(idx, itemId, body, o.status === 'started' ? o.preco : null);
@@ -485,4 +491,4 @@ function rotas(app, fontes) {
     if (!STR[idx]?.rodando) reserva(idx).catch(() => {}); res.json({ ok: true });
   });
 }
-module.exports = { rotas, jaEmPromo, trocarDescontoProprio, entrarCampanhasMesmoPreco };
+module.exports = { rotas, jaEmPromo, trocarDescontoProprio, entrarCampanhasMesmoPreco, fimDesconto };
