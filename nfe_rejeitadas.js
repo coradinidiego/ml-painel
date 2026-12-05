@@ -132,36 +132,40 @@ async function corrigir(p, por) {
   return reg;
 }
 
-/** Notas paradas em "consultar situação" (10): pede ao Bling para reenviar/consultar na SEFAZ.
- *  Se voltar rejeitada: corrige o endereço pelo CEP e transmite (corrigir); se a rejeição for por outro motivo, transmite de novo 1 vez. */
+/** Notas paradas em "consultar situação" (10).
+ *  O Bling recusa reenviar nota nessa situação ("só pendentes ou rejeitadas podem ser emitidas"), então NÃO reenvia:
+ *  só relê a situação. Se virar rejeitada, corrige pelo CEP e transmite; se ficar parada há mais de HORAS_AVISO, avisa 1 vez no Telegram. */
+const HORAS_AVISO = 2;
 async function consultar({ minIdade = 0, por } = {}) {
   const res = [];
+  S.avisoConsulta = S.avisoConsulta || {};
   for (const E of EMP) {
-    const c = bling.client(E.idx), de = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
+    const c = bling.client(E.idx), de = new Date(Date.now() - 5 * 864e5).toISOString().slice(0, 10);
     let L = [];
     try { L = (await breq(c, 'get', '/nfe', { params: { situacao: 10, dataEmissaoInicial: de + ' 00:00:00', limite: 100 } })).data?.data || []; }
     catch (e) { res.push({ empresa: E.nome, erro: erroTxt(e) }); continue; }
     for (const x of L) {
-      if (minIdade && Date.now() - Date.parse(String(x.dataEmissao).replace(' ', 'T') + '-03:00') < minIdade) continue;
-      if (!por && jaTentou(E.id, x.numero)) continue;   // automático: não insiste na mesma nota
-      const reg = { em: new Date().toISOString(), emp: E.id, empresa: E.nome, nota: x.numero, cliente: x.contato?.nome || '', por: por || 'automático', acao: 'consulta' };
+      const idade = Date.now() - Date.parse(String(x.dataEmissao).replace(' ', 'T') + '-03:00');
+      if (minIdade && idade < minIdade) continue;
+      const reg = { em: new Date().toISOString(), emp: E.id, empresa: E.nome, nota: x.numero, cliente: x.contato?.nome || '', por: por || 'automático', acao: 'consulta (sem reenvio)' };
       try {
-        await breq(c, 'post', `/nfe/${x.id}/enviar`);
-        let n = null;
-        for (let t = 0; t < 5; t++) { await delay(4000); n = (await breq(c, 'get', '/nfe/' + x.id)).data?.data; if (![3, 8, 10].includes(Number(n?.situacao))) break; }
+        const n = (await breq(c, 'get', '/nfe/' + x.id)).data?.data;
         if (Number(n?.situacao) === 4) {
           const d = await diagnosticar(n);
           if (d.novo) { const r = await corrigir({ emp: E.id, empresa: E.nome, idx: E.idx, id: x.id, numero: x.numero, cliente: reg.cliente }, por); reg.situacao = 'rejeitada → corrigida: ' + r.situacao; reg.ok = r.ok; res.push(reg); continue; }
-          await delay(1500); await breq(c, 'post', `/nfe/${x.id}/enviar`);
-          for (let t = 0; t < 5; t++) { await delay(4000); n = (await breq(c, 'get', '/nfe/' + x.id)).data?.data; if (![3, 8, 10].includes(Number(n?.situacao))) break; }
-          reg.acao = 'consulta + retransmissão';
         }
         reg.situacao = SIT[n?.situacao] || ('situação ' + n?.situacao); reg.ok = [5, 6, 7].includes(Number(n?.situacao));
       } catch (e) { reg.situacao = 'erro'; reg.erro = erroTxt(e); }
-      S.hist.unshift(reg); salvar(); res.push(reg);
-      await delay(1000);
+      res.push(reg);
+      const k = E.id + ':' + x.numero;
+      if (!reg.ok && idade > HORAS_AVISO * 3600e3 && !S.avisoConsulta[k]) {
+        S.avisoConsulta[k] = reg.em; S.hist.unshift(reg); salvar();
+        try { require('./telegram').sendTelegram(`⚠️ NF-e ${x.numero} ${E.nome} (${reg.cliente}) parada em "consultar situação" há ${Math.round(idade / 3600e3)} h — o Bling não deixa reenviar; precisa consultar a situação no Bling.`); } catch (e) {}
+      }
+      await delay(400);
     }
   }
+  for (const k of Object.keys(S.avisoConsulta)) if (Date.now() - Date.parse(S.avisoConsulta[k]) > 7 * 864e5) delete S.avisoConsulta[k];
   S.consulta = { em: new Date().toISOString(), res }; salvar();
   return res;
 }
@@ -221,7 +225,7 @@ async function rodarAuto() {
       }
       // notas de qualquer marketplace paradas em "pendente" ou "consultar situação" há mais de 20 min
       try { await pendentes(); } catch (e) { S.erro = 'pendentes: ' + e.message; }
-      try { const r = await consultar({ minIdade: 20 * 60e3 }); r.filter(x => x.nota).forEach(avisar); } catch (e) { S.erro = 'consulta: ' + e.message; }
+      try { await consultar({ minIdade: 20 * 60e3 }); } catch (e) { S.erro = 'consulta: ' + e.message; }
       await listar();
     }
   } catch (e) { S.erro = e.message; }
