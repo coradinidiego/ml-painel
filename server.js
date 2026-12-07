@@ -2230,7 +2230,7 @@ app.post('/ml/fiscal/:idx', express.json(), async (req, res) => {
 app.post('/ml/item-alterar/:idx/:id', express.json(), async (req, res) => {
   if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
   const idx = parseInt(req.params.idx), id = String(req.params.id); if (!/^MLB\d+$/.test(id)) return res.status(400).json({ erro: 'id' });
-  const ok = ['status', 'deleted', 'category_id', 'attributes', 'family_name', 'title', 'pictures', 'price', 'available_quantity'], body = {};
+  const ok = ['status', 'deleted', 'category_id', 'attributes', 'family_name', 'title', 'pictures', 'price', 'available_quantity', 'sale_terms'], body = {};
   for (const k of ok) if (req.body?.[k] !== undefined) body[k] = req.body[k];
   // descricao: troca o texto da descrição (PUT /items/:id/description). Links e menção a outros sites são removidos — o ML põe o anúncio em revisão.
   const desc = req.body?.descricao != null ? limparDescML(req.body.descricao) : null;
