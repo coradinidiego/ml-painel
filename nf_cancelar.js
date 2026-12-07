@@ -208,6 +208,10 @@ async function coletarTiny() {
     const n = autorizadas.get(k); if (!n || porLoja.has(k)) continue;
     if (ENT_TINY.has(soDig(n.cliente?.cpf_cnpj) + '|' + (+n.valor).toFixed(2))) continue;
     const sit = await conferirSite('lufe', 2, k); if (sit.full || sit.cancelado !== true) continue;
+    if (sit.enviado) {   // já saiu para o cliente: não cancelar a nota — esperar voltar e emitir NF de devolução
+      DEV_NOVOS.push({ chave: 'tiny|' + n.id, emp: 'lufe', doc: soDig(n.cliente?.cpf_cnpj), nf: n.numero, serie: n.serie, nfId: n.id, emissao: deBr(n.data_emissao), pedido: k,
+        cliente: n.nome, valor: +n.valor || null, link: 'https://erp.tiny.com.br/notas_fiscais#edit/' + n.id, devolucao: sit.devolucao, chegouEm: sit.chegouEm, entregue: sit.entregue });
+      continue; }
     ANALISAR.push({ chave: 'an|tiny|' + n.id, emp: 'lufe', nf: n.numero, serie: n.serie, situacaoNf: 'autorizada', pedido: k, cliente: n.nome, valor: +n.valor || null,
       motivo: motivo('Tiny', sit.canal, sit, false), link: 'https://erp.tiny.com.br/notas_fiscais#edit/' + n.id });
   }
@@ -307,6 +311,11 @@ async function coletarBling(e, cache) {
     const nf = await nfSit(nfId); if (!nf || !NF_AUTORIZADA.has(Number(nf.situacao))) continue;
     if (await temDevolucao(nf)) continue;
     const sit = await conferirSite(e.id, e.idx, k); if (sit.full || sit.cancelado !== true) continue;
+    if (sit.enviado) {   // já saiu para o cliente (ex.: SHEIN "devolução por erro na entrega"): não cancelar a nota — esperar voltar e emitir NF de devolução
+      DEV_NOVOS.push({ chave: 'bling' + e.idx + '|' + nfId, emp: e.id, doc: soDig(nf.contato?.numeroDocumento), valorNf: +nf.valorNota || null, nf: nf.numero, serie: nf.serie, nfId, emissao: nf.dataEmissao ? new Date(nf.dataEmissao.replace(' ', 'T') + '-03:00').toISOString() : null,
+        pedido: k, pedidoErp: p.numero, cliente: p.contato?.nome || '', valor: +p.total || null, link: 'https://www.bling.com.br/notas.fiscais.php#edit/' + nfId,
+        devolucao: sit.devolucao, chegouEm: sit.chegouEm, entregue: sit.entregue });
+      continue; }
     ANALISAR.push({ chave: 'an|bling' + e.idx + '|' + nfId, emp: e.id, nf: nf.numero, serie: nf.serie, situacaoNf: 'autorizada', pedido: k, pedidoErp: p.numero, cliente: p.contato?.nome || '', valor: +p.total || null,
       motivo: motivo('Bling', sit.canal, sit, false), link: 'https://www.bling.com.br/notas.fiscais.php#edit/' + nfId });
   }
@@ -361,7 +370,7 @@ async function sincronizarTrello() {
   }
   for (const [chave, t] of Object.entries(TR)) {
     if (t.resolvido || pend.has(chave) || !ok.has(t.emp)) continue;
-    if (DEV[chave] && !t.dev) {   // a venda tinha saído: não se cancela, vira NF de devolução
+    if ((DEV[chave] || (t.analise && DEV[chave.replace(/^an\|/, '')])) && !t.dev) {   // a venda tinha saído: não se cancela, vira NF de devolução
       try { await trello('post', '/cards/' + t.card + '/actions/comments', { text: '↩️ A venda já tinha sido enviada: não cancelar a nota. Esperar o produto voltar e emitir a NF de devolução (o painel cria outro cartão quando chegar).' });
         await trello('put', '/cards/' + t.card, { closed: true }); } catch (er) { if (er.response?.status !== 404) throw er; }
       t.resolvido = new Date().toISOString(); t.virouDev = true; gravar(ARQ_TR, TR); continue;
