@@ -1016,7 +1016,7 @@ function tiktokSinc(idx, itens, quem) {
   const F = fotografia(idx); if (!F) throw new Error('precificação ainda não carregada');
   const A = F.abas.find(a => a.tipo === 'tiktok'); if (!A) throw new Error('esta empresa não tem aba TikTok na precificação');
   const zc = v => K(v).replace(/^0+(?=.)/, ''), agora = new Date().toISOString(), P = {};
-  for (const x of itens || []) { if (!x.sku || !(+x.cheio > 0)) continue; (P[zc(x.sku)] ||= []).push({ onde: String(x.onde || ''), tipo: 'tiktok', cheio: r2(+x.cheio), promo: +x.promo > 0 && +x.promo < +x.cheio ? r2(+x.promo) : null, status: String(x.status ?? ''), titulo: x.titulo || '', afiliado: +x.afiliado > 0 ? +x.afiliado : null }); }
+  for (const x of itens || []) { if (!x.sku || !(+x.cheio > 0)) continue; (P[zc(x.sku)] ||= []).push({ onde: String(x.onde || ''), tipo: 'tiktok', cheio: r2(+x.cheio), promo: +x.promo > 0 && +x.promo < +x.cheio ? r2(+x.promo) : null, status: String(x.status ?? ''), titulo: x.titulo || '', afiliado: x.afiliado != null && x.afiliado !== '' && +x.afiliado >= 0 ? +x.afiliado : null }); }
   if (!Object.keys(P).length) throw new Error('nenhum anúncio com SKU e preço recebido');
   const ef = x => x.promo || x.cheio, st = { conferidos: 0, naoEncontrados: 0, precoAlterado: 0, incluidos: 0 };
   const tem = new Set();
@@ -1028,6 +1028,7 @@ function tiktokSinc(idx, itens, quem) {
     if (L.preco !== b.cheio || (L.promo ?? null) !== b.promo) st.precoAlterado++;
     if (L.precoPlanilha === undefined) { L.precoPlanilha = L.preco ?? null; L.promoPlanilha = L.promo ?? null; }
     L.preco = b.cheio; L.promo = b.promo; L.sites = lst.slice(0, 12).map(x => ({ onde: x.onde, tipo: x.tipo, cheio: x.cheio, promo: x.promo, status: x.status }));
+    if (b.afiliado != null) L.p = { ...(L.p || {}), afiliado: b.afiliado };   // % de afiliado real do anúncio (colaboração aberta)
     L.precoSiteEm = agora; L.lucro = L.lucroPromo = L.margem = L.margemPromo = null; }
   const base = F.abas.find(X => X.tipo === 'base'), B = {}, EXC = excluidos(idx);
   if (base) for (const L of base.linhas) { B[zc(L.sku)] ||= L; if (L.skuPlanilha) B[zc(L.skuPlanilha)] ||= L; }
@@ -1036,7 +1037,7 @@ function tiktokSinc(idx, itens, quem) {
     const b = B[cod], m = [...lst].sort((a, c) => ef(a) - ef(c))[0];
     A.linhas.push({ linha: '—', sku: b?.sku || cod, nome: b?.nome || m.titulo || cod, qtd: b?.qtd || 1, peso: b?.peso ?? null, custo: b?.custo ?? null, custoUn: b?.custoUn ?? null, custoEm: b?.custoEm || null, custoPor: b?.custoPor || null,
       novo: true, incluidoPor: 'anúncio do TikTok (' + quem + ')', incluidoEm: agora, preco: m.cheio, promo: m.promo, sites: lst.slice(0, 12).map(x => ({ onde: x.onde, tipo: x.tipo, cheio: x.cheio, promo: x.promo, status: x.status })), precoSiteEm: agora, noSite: true,
-      p: { afiliado: A.afiliado ?? 0.10 } });
+      p: { afiliado: m.afiliado ?? A.afiliado ?? 0.10 } });
     tem.add(cod); st.incluidos++; }
   A.conferido = agora;
   F.sitesCod = { ...(F.sitesCod || {}), tiktok: Object.keys(P), tiktokEm: agora };
