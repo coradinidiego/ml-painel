@@ -407,7 +407,8 @@ async function montar(idx) {
   // TikTok: o painel não lê os anúncios do TikTok — o selo vem da própria aba TikTok da precificação
   const abaTk = F.abas.filter(A => A.tipo === 'tiktok');
   if (F.sitesCod || abaTk.length) { const zc = v => K(v).replace(/^0+(?=.)/, ''), S = {}, SC = F.sitesCod || {}; for (const t of ['amazon', 'shopee', 'shein']) if (SC[t]) S[t] = new Set(SC[t]);
-    if (abaTk.length) { const T = new Set(); abaTk.forEach(A => A.linhas.forEach(L => { T.add(zc(L.sku)); if (L.skuPlanilha) T.add(zc(L.skuPlanilha)); })); S.tiktok = T; }
+    if (SC.tiktok) S.tiktok = new Set(SC.tiktok.map(zc));   // lista real lida do Seller Center
+    else if (abaTk.length) { const T = new Set(); abaTk.forEach(A => A.linhas.forEach(L => { T.add(zc(L.sku)); if (L.skuPlanilha) T.add(zc(L.skuPlanilha)); })); S.tiktok = T; }
     const base = F.abas.find(A => A.tipo === 'base');
     if (base) for (const L of base.linhas) { const k = [zc(L.sku), L.skuPlanilha && zc(L.skuPlanilha)].filter(Boolean), o = {};
       if (SC.ml) { const v = k.map(c => SC.ml[c]).find(x => x !== undefined); o.ml = v === undefined ? null : (v || 'sim'); }
@@ -510,7 +511,7 @@ function filtros(a){const base=a.tipo==='base';const op=[['','Tudo'],['dif','Cus
  const chip=(v,t,ex)=>'<span onclick="setF(\\''+v+'\\')" style="cursor:pointer;display:inline-block;margin:2px 3px;padding:3px 9px;border-radius:12px;font-size:12px;'+(FIL===v?'background:#1565c0;color:#fff':'background:#f1f3f6;color:#333')+'"'+(ex?' title="'+ex+'"':'')+'>'+t+'</span>';
  let h='<div style="margin:6px 0 8px"><small style="color:#777;margin-right:4px">Filtrar:</small>'+op.map(o=>chip(o[0],o[1])).join('');
  if(base){const C=[['ml','ML'],['shopee','Shopee'],['amazon','Amazon'],['shein','SHEIN'],['tiktok','TikTok']].filter(c=>a.linhas.some(l=>l.selos&&c[0] in l.selos));
-  if(C.length)h+='<small style="color:#777;margin:0 4px 0 14px">Falta em:</small>'+chip('falta','algum site')+C.map(c=>chip('f_'+c[0],c[1],c[0]==='tiktok'?'Pela aba TikTok da precificação':'')).join('');}
+  if(C.length)h+='<small style="color:#777;margin:0 4px 0 14px">Falta em:</small>'+chip('falta','algum site')+C.map(c=>chip('f_'+c[0],c[1],c[0]==='tiktok'?(D.sitesCod&&D.sitesCod.tiktokEm?'Lido do Seller Center em '+dt(D.sitesCod.tiktokEm):'Pela aba TikTok da precificação'):'')).join('');}
  return h+'</div>';}
 function render(){if(!D||D.erro)return;info();const a=D.abas[A],q=$('q').value.toLowerCase();const FH=filtros(a),s=FIL;
  let L=a.linhas.filter(l=>(!s||(s==='sem'?/sem custo no/.test(l.situacao||''):s==='dif'?l.situacao==='diferente':s==='site'?l.noSite===false:s==='falta'?(l.selos&&Object.values(l.selos).some(v=>!v)):/^f_/.test(s)?(l.selos&&(s.slice(2) in l.selos)&&!l.selos[s.slice(2)]):s==='pesoerp'?!!l.pesoErpFalta:abaixo(l)))&&(!q||(l.sku+' '+l.nome).toLowerCase().includes(q)));
@@ -537,7 +538,7 @@ async function editarCusto(sku,atual,kit,qtd){const v=prompt('Novo custo de '+sk
 async function igualarTodos(){const m={};D.abas.forEach(a=>a.linhas.forEach(l=>{if(l.situacao==='diferente'&&l.custoErp>0)m[l.sku]=l.custoErp;}));const lista=Object.entries(m).map(([sku,custo])=>({sku,custo}));
  if(!lista.length)return alert('Nenhum custo diferente do ERP.');if(!confirm('Trocar o Custo de '+lista.length+' códigos pelo custo do '+D.erp+' (todas as abas desta empresa)?'))return;salvarPainel(lista);}
 function selos(l){const s=l.selos;if(!s)return '<small>—</small>';const B=[['ml','ML','#ffe600','#333'],['shopee','SP','#ee4d2d','#fff'],['amazon','AZ','#232f3e','#ff9900'],['shein','SH','#000','#fff'],['tiktok','TT','#010101','#25f4ee']];
- return B.filter(b=>b[0] in s).map(([k,t,bg,fg])=>{const v=s[k];const tem=!!v;const tt=k==='ml'&&tem?(v==='sim'?'Mercado Livre':'Mercado Livre — '+v.split('').map(x=>x==='C'?'Clássico':'Premium').join(' + ')):({ml:'Mercado Livre',shopee:'Shopee',amazon:'Amazon',shein:'SHEIN',tiktok:'TikTok (aba TikTok da precificação)'})[k];
+ return B.filter(b=>b[0] in s).map(([k,t,bg,fg])=>{const v=s[k];const tem=!!v;const tt=k==='ml'&&tem?(v==='sim'?'Mercado Livre':'Mercado Livre — '+v.split('').map(x=>x==='C'?'Clássico':'Premium').join(' + ')):({ml:'Mercado Livre',shopee:'Shopee',amazon:'Amazon',shein:'SHEIN',tiktok:'TikTok'+(D.sitesCod&&D.sitesCod.tiktokEm?' (lido do Seller Center em '+dt(D.sitesCod.tiktokEm)+')':' (aba TikTok da precificação)')})[k];
   return '<span title="'+tt+(tem?'':' — não tem anúncio')+'" style="display:inline-block;margin:1px;padding:1px 4px;border-radius:4px;font-size:10.5px;font-weight:700;'+(tem?'background:'+bg+';color:'+fg:'background:#eee;color:#bbb;text-decoration:line-through')+'">'+t+(k==='ml'&&tem&&v!=='sim'?'<sup>'+v+'</sup>':'')+'</span>';}).join('');}
 function siteTag(l){if(!l.precoSiteEm)return '';if(!(l.sites||[]).length)return '<br><small class="sem" title="Conferido em '+dd(l.precoSiteEm)+'">não está no site</small>';const t=l.sites.map(x=>x.onde+(x.tipo?' ('+(x.tipo==='gold_pro'?'Premium':x.tipo==='gold_special'?'Clássico':x.tipo)+')':'')+': '+brl(x.cheio)+(x.promo?' → '+brl(x.promo):'')+(x.status?' · '+x.status:'')).join('\\n');return '<br><small title="Preço do site em '+dd(l.precoSiteEm)+'\\n'+esc(t)+'">site'+(l.sites.length>1?' ('+l.sites.length+' anúncios)':'')+'</small>'+(l.precoRef?'<br><small style="color:#888" title="Preço de referência da SHEIN (aparece riscado para o cliente)">ref. <s>'+brl(l.precoRef)+'</s></small>':'');}
 async function trocarCod(sku){const v=prompt('Novo código para '+sku+' (vale para todas as abas desta empresa; use o código do '+D.erp+'):',sku);if(v==null||!v.trim()||v.trim()===sku)return;
@@ -969,7 +970,7 @@ function conferirSites(idx) {
       if (achados.ml) { sc.ml = {}; for (const c of achados.ml) sc.ml[c] = ''; for (const [c, l] of Object.entries(precos.ml || {})) sc.ml[c] = [...new Set(l.map(x => x.tipo === 'gold_pro' ? 'P' : x.tipo === 'gold_special' ? 'C' : ''))].filter(Boolean).sort().join(''); }
       for (const t of ['amazon', 'shopee', 'shein']) if (achados[t]) sc[t] = [...achados[t]];
       F.sitesCod = { ...(F.sitesCod || {}), ...sc }; }
-    for (const A of F.abas) { if (A.tipo === 'base') continue; const S = achados[A.tipo]; if (!S) { A.conferido = null; continue; }
+    for (const A of F.abas) { if (A.tipo === 'base') continue; const S = achados[A.tipo]; if (!S) { if (A.tipo !== 'tiktok') A.conferido = null; continue; }   // TikTok: conferido pela leitura do Seller Center (tiktokSinc)
       A.conferido = agora;
       for (const L of A.linhas) { const ok = !!(S.has(z(L.sku)) || (L.skuPlanilha && S.has(z(L.skuPlanilha)))); L.noSite = ok;
         if (A.tipo === 'ml') { const c = comML[z(L.sku)], v = c && (/premium/i.test(A.aba) ? c.premium : c.classico); if (v) L.p = { ...(L.p || {}), com: v, comPromo: v, comFonte: 'ML ' + (/premium/i.test(A.aba) ? 'Premium' : 'Clássico') + ' — categoria ' + c.cat + ' (' + c.mlb + ')' }; }
@@ -1008,6 +1009,41 @@ function conferirSites(idx) {
   return st;
 }
 
+/** TikTok (sem API): lista de anúncios lida do Seller Center pelo navegador → mesma conferência dos outros sites na aba TikTok.
+ *  itens = [{ sku, cheio, promo, status, titulo, onde, afiliado }]. Código que não está na aba entra com o preço do TikTok; o que está na aba e não
+ *  existe no TikTok fica em vermelho (não é apagado); excluídos pelo usuário (🗑) não voltam. */
+function tiktokSinc(idx, itens, quem) {
+  const F = fotografia(idx); if (!F) throw new Error('precificação ainda não carregada');
+  const A = F.abas.find(a => a.tipo === 'tiktok'); if (!A) throw new Error('esta empresa não tem aba TikTok na precificação');
+  const zc = v => K(v).replace(/^0+(?=.)/, ''), agora = new Date().toISOString(), P = {};
+  for (const x of itens || []) { if (!x.sku || !(+x.cheio > 0)) continue; (P[zc(x.sku)] ||= []).push({ onde: String(x.onde || ''), tipo: 'tiktok', cheio: r2(+x.cheio), promo: +x.promo > 0 && +x.promo < +x.cheio ? r2(+x.promo) : null, status: String(x.status ?? ''), titulo: x.titulo || '', afiliado: +x.afiliado > 0 ? +x.afiliado : null }); }
+  if (!Object.keys(P).length) throw new Error('nenhum anúncio com SKU e preço recebido');
+  const ef = x => x.promo || x.cheio, st = { conferidos: 0, naoEncontrados: 0, precoAlterado: 0, incluidos: 0 };
+  const tem = new Set();
+  for (const L of A.linhas) { tem.add(zc(L.sku)); if (L.skuPlanilha) tem.add(zc(L.skuPlanilha));
+    const lst = P[zc(L.sku)] || (L.skuPlanilha && P[zc(L.skuPlanilha)]) || [];
+    L.noSite = lst.length > 0; st.conferidos++;
+    if (!lst.length) { st.naoEncontrados++; continue; }
+    const b = [...lst].sort((a, c) => ef(a) - ef(c))[0];
+    if (L.preco !== b.cheio || (L.promo ?? null) !== b.promo) st.precoAlterado++;
+    if (L.precoPlanilha === undefined) { L.precoPlanilha = L.preco ?? null; L.promoPlanilha = L.promo ?? null; }
+    L.preco = b.cheio; L.promo = b.promo; L.sites = lst.slice(0, 12).map(x => ({ onde: x.onde, tipo: x.tipo, cheio: x.cheio, promo: x.promo, status: x.status }));
+    L.precoSiteEm = agora; L.lucro = L.lucroPromo = L.margem = L.margemPromo = null; }
+  const base = F.abas.find(X => X.tipo === 'base'), B = {}, EXC = excluidos(idx);
+  if (base) for (const L of base.linhas) { B[zc(L.sku)] ||= L; if (L.skuPlanilha) B[zc(L.skuPlanilha)] ||= L; }
+  for (const [cod, lst] of Object.entries(P)) {
+    if (tem.has(cod) || EXC[A.aba + '|' + cod]) continue;
+    const b = B[cod], m = [...lst].sort((a, c) => ef(a) - ef(c))[0];
+    A.linhas.push({ linha: '—', sku: b?.sku || cod, nome: b?.nome || m.titulo || cod, qtd: b?.qtd || 1, peso: b?.peso ?? null, custo: b?.custo ?? null, custoUn: b?.custoUn ?? null, custoEm: b?.custoEm || null, custoPor: b?.custoPor || null,
+      novo: true, incluidoPor: 'anúncio do TikTok (' + quem + ')', incluidoEm: agora, preco: m.cheio, promo: m.promo, sites: lst.slice(0, 12).map(x => ({ onde: x.onde, tipo: x.tipo, cheio: x.cheio, promo: x.promo, status: x.status })), precoSiteEm: agora, noSite: true,
+      p: { afiliado: A.afiliado ?? 0.10 } });
+    tem.add(cod); st.incluidos++; }
+  A.conferido = agora;
+  F.sitesCod = { ...(F.sitesCod || {}), tiktok: Object.keys(P), tiktokEm: agora };
+  fs.writeFileSync(arq(idx), JSON.stringify(F)); delete _cache[idx];
+  console.log(`[precificacao] TikTok ${EMP[idx].nome}: ${JSON.stringify(st)} (${quem})`);
+  return { ok: true, aba: A.aba, anunciosTikTok: Object.keys(P).length, ...st };
+}
 // ─── Regras para as apurações (mesmas da tela de preços), por empresa / canal / código ───
 const tipoCanal = canal => { const c = String(canal || '').toLowerCase(); return /mercado|^ml/.test(c) ? 'ml' : /shopee/.test(c) ? 'shopee' : /amazon/.test(c) ? 'amazon' : /shein/.test(c) ? 'shein' : /tiktok/.test(c) ? 'tiktok' : null; };
 const _ap = {};
@@ -1147,6 +1183,7 @@ function rotas(app, deps = {}) {
   app.get('/precificacao/completar-pesos', (req, res) => res.json(_pesos[parseInt(req.query.emp)] || {}));
   app.post('/precificacao/amazon-comissoes', (req, res) => { const idx = parseInt(req.query.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' }); res.json(amazonComissoes(idx)); });
   app.get('/precificacao/amazon-comissoes', (req, res) => res.json(_amz[parseInt(req.query.emp)] || {}));
+  app.post('/precificacao/tiktok-sinc', require('express').json({ limit: '5mb' }), (req, res) => { const idx = parseInt(req.query.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' }); try { res.json(tiktokSinc(idx, req.body?.itens, req.usuario?.email || 'local')); } catch (e) { res.status(400).json({ erro: e.message }); } });
   app.post('/precificacao/conferir', (req, res) => { const idx = parseInt(req.query.emp); if (!EMP[idx]) return res.status(400).json({ erro: 'empresa inválida' }); res.json(conferirSites(idx)); });
   app.get('/precificacao/conferir', (req, res) => res.json(_site[parseInt(req.query.emp)] || {}));
   app.post('/precificacao/aba', require('express').json(), (req, res) => {
@@ -1155,4 +1192,4 @@ function rotas(app, deps = {}) {
   });
   app.get('/precificacao/edicoes', (req, res) => { try { res.json(JSON.parse(fs.readFileSync(ARQ_ED)).slice(-300).reverse()); } catch (e) { res.json([]); } });
 }
-module.exports = { rotas, importar, dados, lerAba, tipoAba, adicionar, alterarPreco, historicoSku, custoPainel, regraVenda, pesoSku, mlFreteEmp, exportarLegado, fotografia };
+module.exports = { tiktokSinc, rotas, importar, dados, lerAba, tipoAba, adicionar, alterarPreco, historicoSku, custoPainel, regraVenda, pesoSku, mlFreteEmp, exportarLegado, fotografia };
