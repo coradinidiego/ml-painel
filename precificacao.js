@@ -588,13 +588,13 @@ function novo(){if(!D||D.erro)return;const canais=D.abas.filter(a=>a.tipo!=='bas
 async function nbuscar(){const sku=$('n_sku').value.trim();if(!sku)return;$('n_res').textContent='Buscando no '+D.erp+'…';
  const r=await fetch('/precificacao/buscar?emp='+$('emp').value+'&sku='+encodeURIComponent(sku)).then(r=>r.json());if(r.erro){$('n_res').innerHTML='<span class="dif">'+esc(r.erro)+'</span>';return;}
  $('n_res').innerHTML=(r.nome?'<b>'+esc(r.nome)+'</b>':'<span class="sem">Não achei no '+D.erp+' — preencha o nome e o custo.</span>')+(r.kit?' · <b>kit</b>':'')+' · custo no '+D.erp+': <b>'+brl(r.custo)+'</b>'+(r.abas.length?'<br><small>Já está em: '+esc(r.abas.join(', '))+'</small>':'');
- $('n_form').style.display='';$('n_nome').value=r.nome||'';$('n_custo').value=r.custo!=null?String(r.custo).replace('.',','):'';$('n_sku').value=r.sku;$('n_peso').value=r.peso?String(r.peso).replace('.',','):'';$('n_pinfo').textContent=r.peso?'(real '+(r.pesoReal??'—')+' · cúbico '+(r.pesoCubico??'—')+')':'informe o peso';nsugerir();}
+ window._nAbas=r.abas||[];$('n_form').style.display='';$('n_nome').value=r.nome||'';$('n_custo').value=r.custo!=null?String(r.custo).replace('.',','):'';$('n_sku').value=r.sku;$('n_peso').value=r.peso?String(r.peso).replace('.',','):'';$('n_pinfo').textContent=r.peso?'(real '+(r.pesoReal??'—')+' · cúbico '+(r.pesoCubico??'—')+')':'informe o peso';nsugerir();}
 // Regras de preço de item novo: ML e Shopee cheio com 40% (para entrar nas campanhas a 15–20%) e promoção com 20%;
 // Amazon preço final com 15%; SHEIN 20%; TikTok promoção com 15% já com afiliado 10% e cheio = promoção ÷ 0,85
 const REGRAS={ml:{cheio:0.40,promo:0.20},shopee:{cheio:0.40,promo:0.20},amazon:{cheio:0.15},shein:{cheio:0.20},tiktok:{promo:0.15,afiliado:0.10}};
 function nsugerir(){const num=v=>{const x=parseFloat(String(v||'').replace(',','.'));return isNaN(x)?null:x;};const custo=num($('n_custo').value),peso=num($('n_peso').value);
  if(!(custo>0)){$('n_sug').textContent='informe o custo';return;}const fmt=v=>v==null?'':v.toFixed(2).replace('.',',');const falta=[];
- D.abas.filter(a=>a.tipo!=='base').forEach((a,i)=>{const R=REGRAS[a.tipo];if(!R)return;const c=$('n_c'+i),f=$('n_f'+i);
+ const ja=[];D.abas.filter(a=>a.tipo!=='base').forEach((a,i)=>{if((window._nAbas||[]).includes(a.aba)){$('n_p'+i).value='';$('n_q'+i).value='';$('n_p'+i).placeholder='já está';$('n_q'+i).placeholder='já está';ja.push(a.aba);return;}$('n_p'+i).placeholder='0,00';$('n_q'+i).placeholder='0,00';const R=REGRAS[a.tipo];if(!R)return;const c=$('n_c'+i),f=$('n_f'+i);
   const com=c&&num(c.value)!=null?num(c.value)/100:(D.comPadrao||{})[a.aba];const L={custo,peso,qtd:1,p:{com:com,comPromo:com,afiliado:R.afiliado||0,frete:f&&num(f.value)||0}};
   const mg=(x,pr)=>{const t=tarifas(a.tipo,x,L,pr,D.mlFrete,(D.comPadrao||{})[a.aba]);if(t==null)return null;return (x-custo-t-D.cfg.imposto*x-D.cfg.insumos)/x;};
   const menor=(alvo,pr)=>{for(let x=1.99;x<20000;x+=1){const m=mg(x,pr);if(m==null)return null;if(m>=alvo-1e-9)return Math.round(x*100)/100;}return null;};
@@ -603,7 +603,7 @@ function nsugerir(){const num=v=>{const x=parseFloat(String(v||'').replace(',','
   if(R.cheio!=null)ch=menor(R.cheio,false);else if(pm!=null)ch=Math.ceil(pm/0.85)-0.01;
   if(ch==null&&pm==null){falta.push(a.aba);return;}
   $('n_p'+i).value=fmt(ch);$('n_q'+i).value=R.promo!=null?fmt(pm):'';});
- $('n_sug').textContent=falta.length?'sem regra/peso para: '+falta.join(', '):'preços pelas regras (ML/Shopee 40% cheio e 20% promoção · Amazon 15% · SHEIN 20% · TikTok 15% com afiliado)';}
+ $('n_sug').textContent=(falta.length?'sem regra/peso para: '+falta.join(', '):'preços pelas regras (ML/Shopee 40% cheio e 20% promoção · Amazon 15% · SHEIN 20% · TikTok 15% com afiliado)')+(ja.length?' · em branco onde o item já está ('+ja.join(', ')+'): o preço dessas abas não muda':'');}
 async function nsalvar(){const canais={};D.abas.filter(a=>a.tipo!=='base').forEach((a,i)=>{const p=$('n_p'+i).value.trim();if(p){const c=$('n_c'+i),f=$('n_f'+i);canais[a.aba]={preco:parseFloat(p.replace(',','.')),promo:$('n_q'+i).value.trim()?parseFloat($('n_q'+i).value.replace(',','.')):null,com:c&&c.value.trim()?parseFloat(c.value.replace(',','.')):null,frete:f&&f.value.trim()?parseFloat(f.value.replace(',','.')):null};}});
  const b={emp:$('emp').value,sku:$('n_sku').value.trim(),nome:$('n_nome').value.trim(),qtd:parseFloat($('n_qtd').value.replace(',','.'))||1,custo:$('n_custo').value.trim()?parseFloat($('n_custo').value.replace(',','.')):null,peso:$('n_peso').value.trim()?parseFloat($('n_peso').value.replace(',','.')):null,canais};
  const r=await fetch('/precificacao/adicionar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());if(r.erro)return alert(r.erro);
