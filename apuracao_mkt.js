@@ -457,12 +457,15 @@ async function calcular(empKey, ini, fim) {
       itens.forEach((x, i) => {
         const it = x.item || {}, sku = K(it.codigo), q = num(it.quantidade) || 1, pu = num(it.valor_unitario) * fator, receita = r2(pu * q);
         const [cu, origemCusto] = custoDe(sku, canal, s => P.custo(s), (p.data_pedido || '').split('/').reverse().join('-'));
-        let t;
-        if (canal === 'Amazon') t = tarifasAmazon(p.numero_ecommerce, receita, valPed, sku, q, pu);
+        let t, rec = receita;
+        // TikTok: venda líquida e taxas do repasse real (Finanças → Demonstrativos), quando já importado — igual ao Bling
+        const tk = canal === 'TikTok' ? TK[String(p.numero_ecommerce || '')] : null;
+        if (tk && typeof tk.venda === 'number') { const prop = valPed > 0 ? receita / valPed : 1; rec = r2(tk.venda * prop); t = { comissao: Math.abs(tk.taxas || 0) * prop, taxa: 0, frete: Math.abs(tk.frete || 0) * prop, origem: tk.status === 'liquidado' ? 'TikTok (repasse real)' : 'TikTok (estimativa do TikTok, aguardando liquidação)' }; }
+        else if (canal === 'Amazon') t = tarifasAmazon(p.numero_ecommerce, receita, valPed, sku, q, pu);
         else { const rg = P.regra(canal, sku, pu); t = canal === 'Shein' && sheinReal(p.numero_ecommerce, sku, q, receita, valPed) ? sheinReal(p.numero_ecommerce, sku, q, receita, valPed) : canal === 'Shein' ? { comissao: receita * SHEIN_PCT, taxa: (rg.fixo || 0) * q, frete: (rg.frete || 0) * q, origem: '18% + fixo (precificação)' } : { comissao: receita * (rg.rate || 0), taxa: (rg.fixo || 0) * q, frete: (rg.frete || 0) * q, origem: rg.origem || 'precificação' }; }
         add({ empresa: E.nome, canal, data: (p.data_pedido || '').split('/').reverse().join('-'), pedido: p.numero, pedidoCanal: p.numero_ecommerce || '', situacao: p.situacao,
-          cliente: p.cliente?.nome || '', sku, descricao: it.descricao || '', qtd: q, precoUn: r2(pu), receita, custoUn: cu, origemCusto,
-          cmv: (cu || 0) * q, comissao: t.comissao, taxa: t.taxa, frete: t.frete, imposto: receita * aliq, embalagem: i === 0 ? emb : 0, origemTaxa: t.origem, _valPed: valPed });
+          cliente: p.cliente?.nome || '', sku, descricao: it.descricao || '', qtd: q, precoUn: r2(pu), receita: rec, custoUn: cu, origemCusto,
+          cmv: (cu || 0) * q, comissao: t.comissao, taxa: t.taxa, frete: t.frete, imposto: rec * aliq, embalagem: i === 0 ? emb : 0, origemTaxa: t.origem, _valPed: valPed });
       });
     }
   }

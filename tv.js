@@ -28,7 +28,7 @@ const JANELA_DIAS = 15;
 const delay = ms => new Promise(r => setTimeout(r, ms));
 
 const EMPRESAS = [
-  { id: 'lufe',     nome: 'Magazine Lufe',   logo: 'lufe',     erp: 'tiny',          ml: 'Lufe', amazon: 'lufe',     canais: ['Mercado Livre', 'Amazon', 'Shopee', 'Shein'] },
+  { id: 'lufe',     nome: 'Magazine Lufe',   logo: 'lufe',     erp: 'tiny',          ml: 'Lufe', amazon: 'lufe',     canais: ['Mercado Livre', 'Amazon', 'Shopee', 'Shein', 'TikTok'] },
   { id: 'zagodini', nome: 'Zagodini',        logo: 'zagodini', erp: 'bling', idx: 0, ml: 'Zagodini', amazon: 'zagodini', canais: ['Mercado Livre', 'Amazon', 'Shopee', 'Shein'] },
   { id: 'mae',      nome: 'Com Amor de Mãe', logo: 'mae',      erp: 'bling', idx: 1, ml: 'Mae', amazon: 'mae',      canais: ['Mercado Livre', 'Amazon', 'Shopee', 'Shein', 'TikTok'] },
 ];
