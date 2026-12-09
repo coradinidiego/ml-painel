@@ -2329,6 +2329,7 @@ require('./nfe_shein')(app); // NF-e automática dos pedidos SHEIN no Bling
 
 require('./nfe_rejeitadas')(app); // NF-e rejeitadas: corrige bairro/município pelo CEP e retransmite
 require('./nfe_shopee')(app); // Shopee: NF-e autorizada no Bling e pendente na Shopee → manda a nota e organiza o envio
+{ const esp = require('./estoque_espelho'); esp.rotas(app); esp.iniciar(); } // estoque compartilhado entre contas do Bling (ex.: 609 Zagodini x Com Amor de Mãe)
 require('./despesas')(app); // despesas fixas → DRE e ponto de equilíbrio
 require('./balanco')(app); // balanço patrimonial por mês (aba da Apuração)
 require('./dashboard_ml')(app, { ml }); // Dashboard por conta do ML (só leitura)
