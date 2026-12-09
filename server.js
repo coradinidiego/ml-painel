@@ -1501,6 +1501,7 @@ app.delete('/fotos/:nome', (req, res) => {   // apaga uma foto enviada ao painel
 app.get('/fotos/:nome', (req, res) => {
   const nome = String(req.params.nome); if (!/^[\w.-]+\.(jpg|png)$/.test(nome)) return res.status(400).end();
   const f = require('path').join(DIR_FOTOS, nome); if (!require('fs').existsSync(f)) return res.status(404).end();
+  res.set('Access-Control-Allow-Origin', '*');   // foto pública: permite subir no TikTok/SHEIN direto do navegador
   res.sendFile(f);
 });
 app.get('/debug/bling/:idx', async (req, res) => {
