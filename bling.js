@@ -290,7 +290,11 @@ async function getKits(idx) {
   const mapa = {};
   for (const k of kits) {
     try {
-      const P = (await c.get('/produtos/' + k.id)).data?.data || {};
+      let P = {};
+      for (let t = 0; ; t++) {   // 429 (limite do Bling): espera e tenta de novo — antes o kit ficava de fora do mapa
+        try { P = (await c.get('/produtos/' + k.id)).data?.data || {}; break; }
+        catch (e) { if (e.response?.status === 429 && t < 6) { await new Promise(r => setTimeout(r, 2000 * (t + 1))); continue; } throw e; }
+      }
       const comp = (P.estrutura?.componentes || []).map(x => ({ codigo: idCod[x.produto?.id] || x.produto?.codigo || null, qtd: parseFloat(x.quantidade) || 0 }))
         .filter(x => x.codigo && x.qtd > 0);
       if (comp.length) mapa[k.codigo.trim().toUpperCase()] = comp.map(x => ({ codigo: String(x.codigo).trim().toUpperCase(), qtd: x.qtd }));

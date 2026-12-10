@@ -119,7 +119,26 @@ async function rodar(idx, { ini, fim, diasPedido = 60 } = {}) {
     st.fase = 'vendas do período';
     const res = await require('./apuracao_mkt').resultado({ emp: E.key, ini, fim });
     if ((res.pendentes || []).length) throw new Error('vendas do período ainda não baixadas na Apuração (' + ini + ' a ' + fim + ') — baixe o período na tela Apuração ou escolha outro');
-    const kits = cm.kits(idx), erp = await cm.custosErp(idx).catch(() => ({}));
+    const erp = await cm.custosErp(idx).catch(() => ({}));
+    // estoque primeiro: a lista de produtos do Bling diz quais códigos são kit (formato E)
+    let est = {}, receber = { porSku: {}, pedidos: [] };
+    if (E.erp === 'bling') { est = await estoqueBling(idx, st); try { receber = await aReceberBling(idx, diasPedido, st); } catch (e) { console.warn('[compras] a receber', e.message); } }
+    const kits = { ...cm.kits(idx) };
+    if (E.erp === 'bling') {
+      // kit vendido que não está no mapa de composições (o mapa diário às vezes perde kits): busca a composição agora
+      const falta = [...new Set((res.linhas || []).map(l => K(l.sku)))].filter(k => est[k]?.formato === 'E' && !kits[k]);
+      if (falta.length) {
+        const c = require('./bling').client(idx), idCod = Object.fromEntries(Object.values(est).map(p => [String(p.id), K(p.codigo)]));
+        let n = 0;
+        for (const k of falta) {
+          st.fase = `composição dos kits: ${++n} de ${falta.length}`;
+          try { const d = (await blingGet(c, '/produtos/' + est[k].id)).data || {};
+            const comp = (d.estrutura?.componentes || []).map(x => ({ codigo: idCod[String(x.produto?.id)] || K(x.produto?.codigo), qtd: +x.quantidade || 0 })).filter(x => x.codigo && x.qtd > 0);
+            if (comp.length) kits[k] = comp; } catch (e) {}
+        }
+        if (Object.keys(kits).length > Object.keys(cm.kits(idx)).length) cm.salvarKits(idx, kits);
+      }
+    }
     const it = {};   // CODIGO unitário → dados
     const novo = (k, nome) => it[k] ||= { sku: k, nome: nome || '', q: 0, rec: 0, luc: 0, ped: 0, diasV: {}, canais: {}, comoKit: 0, ultVenda: null, primVenda: null };
     let semCusto = 0;
@@ -140,10 +159,8 @@ async function rodar(idx, { ini, fim, diasPedido = 60 } = {}) {
       }
       if (l.custoUn == null) semCusto++;
     }
-    // 2) estoque
-    let est = {}, receber = { porSku: {}, pedidos: [] };
-    if (E.erp === 'bling') { est = await estoqueBling(idx, st); try { receber = await aReceberBling(idx, diasPedido, st); } catch (e) { console.warn('[compras] a receber', e.message); } }
-    else est = await estoqueTiny(st, kits);
+    // 2) estoque do Tiny (Lufe) — o do Bling já foi lido acima
+    if (E.erp === 'tiny') est = await estoqueTiny(st, kits);
     // 3) Full real do ML (último "Envio para o Full"), kits abertos nos componentes
     const fullML = {}; let fullEm = null;
     const FP = ler(path.join(DIR, 'full_plano.json'), null), FC = FP?.contas?.find(c => c.idx === idx);
@@ -159,7 +176,7 @@ async function rodar(idx, { ini, fim, diasPedido = 60 } = {}) {
     const chaves = new Set([...Object.keys(it), ...Object.entries(est).filter(([, p]) => (p.geral || 0) + (p.full || 0) > 0).map(([k]) => k), ...Object.keys(receber.porSku)]);
     const itens = [];
     for (const k of chaves) {
-      if (kits[k]) continue;   // kit sem componente: o estoque e a venda já foram para os componentes
+      if (kits[k] || est[k]?.formato === 'V') continue;   // kit: o estoque e a venda já foram para os componentes · pai de variação não tem estoque próprio
       const v = it[k] || {}, e = est[k] || {}, cu = cm.custoComFonte(idx, k, erp);
       itens.push({
         sku: e.codigo || k, nome: e.nome || v.nome || '', forn: FO.fornecedor(idx, k) || 'Sem fornecedor',

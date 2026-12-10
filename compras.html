@@ -46,12 +46,13 @@ async function salvarCfg(forn,k,v){const r=await fetch('/compras/cfg',{method:'P
 function calc(x){
   const P=D.plano,cf=(D.cfg||{})[x.forn]||{},dias=P.base.dias,dia=x.q/dias*(1+PAR.cresc/100),lead=cf.lead??PAR.lead,seg=cf.seg??PAR.seg;
   const full=PAR.full?(x.fullML??x.fullBling??0):0,est=(x.geral||0)+full+(PAR.rec?(x.receber||0):0);
+  const cross=cf.cross??/JOTAVEL/i.test(x.forn),estCap=cross?full:est;   // cross docking (ex.: Jotavel): o Geral é do fornecedor, não é capital parado
   const pp=dia*(lead+seg),alvo=dia*(PAR.hor+lead+seg),mg=x.rec>0?x.luc/x.rec:null,lun=x.q>0?x.luc/x.q:null,cob=dia>0?est/dia:null;
   let sug=Math.max(0,Math.ceil(alvo-est-1e-9));
   let sit=x.q<=0?(est>0?'parado':'semvenda'):est<=0?'ruptura':est<=pp?'ja':sug>0?'comprar':cob!=null&&cob>3*(PAR.hor+lead+seg)?'excesso':'ok';
   const neg=mg!=null&&mg<0;if(neg&&PAR.neg&&sug>0){sit='revisar';sug=0;}
   const k=x.sku;if(EDIT[k]!=null)sug=EDIT[k];
-  return {dia,lead,seg,est,full,pp,alvo,sug,sit,mg,lun,cob,mgBaixa:mg!=null&&mg<PAR.mg/100,valor:x.custo!=null?sug*x.custo:null,prev:lun!=null?sug*lun:null,dias};
+  return {cross,estCap,dia,lead,seg,est,full,pp,alvo,sug,sit,mg,lun,cob,mgBaixa:mg!=null&&mg<PAR.mg/100,valor:x.custo!=null?sug*x.custo:null,prev:lun!=null?sug*lun:null,dias};
 }
 function linhas(){const P=D.plano;const L=P.itens.map(x=>({...x,...calc(x)}));
   // curva ABC pela receita do período (A = 80% da receita, B = próximos 15%, C = resto)
@@ -70,19 +71,19 @@ function render(){
   h+='<div style="font-size:12px;color:#666;margin-top:8px">Levantamento de '+new Date(P.em).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})+' · vendas de <b>'+dt(P.base.ini)+'</b> a <b>'+dt(P.base.fim)+'</b> ('+P.base.dias+' dias, todos os canais) · '+(P.fullEm?'Full do ML de '+new Date(P.fullEm).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):D.plano.idx===2?'Lufe sem Full':'Full = depósito Full do Bling (o "Envio para o Full" mais recente tem mais de 2 dias)')+(P.pedidosCompra?.length?' · '+P.pedidosCompra.length+' pedido(s) de compra em aberto nos últimos '+P.diasPedido+' dias':'')+'</div>';
   const card=(t,v,f,c)=>'<div class="card'+(f?' cl':'')+'"'+(f?' onclick="FIL=\''+f+'\';VIS=\'itens\';FORN=null;render()"':'')+'>'+t+'<b style="color:'+(c||'#1a1a2e')+'">'+v+'</b></div>';
   const par=L.filter(x=>x.sit==='parado'||x.sit==='excesso');
-  h+='<div class="cards">'+card('Itens para comprar',comp.length,'comprar')+card('Valor da compra sugerida',brl(soma(comp,'valor')))+card('Lucro previsto da compra',brl(soma(comp,'prev')),null,'#2e7d32')+card('Ruptura (vendendo e zerado)',L.filter(x=>x.sit==='ruptura').length,'ruptura','#c62828')+card('Comprar já (abaixo do ponto de pedido)',L.filter(x=>x.sit==='ja').length,'ja','#ef6c00')+card('Vendidos com margem baixa / negativa',L.filter(x=>x.q>0&&x.mgBaixa).length+' / '+L.filter(x=>x.q>0&&x.mg<0).length,'margem','#6a1b9a')+card('Parado ou excesso (a custo)',brl(par.reduce((a,x)=>a+(x.custo||0)*Math.max(0,x.est),0)),'parado','#e65100')+'</div>';
+  h+='<div class="cards">'+card('Itens para comprar',comp.length,'comprar')+card('Valor da compra sugerida',brl(soma(comp,'valor')))+card('Lucro previsto da compra',brl(soma(comp,'prev')),null,'#2e7d32')+card('Ruptura (vendendo e zerado)',L.filter(x=>x.sit==='ruptura').length,'ruptura','#c62828')+card('Comprar já (abaixo do ponto de pedido)',L.filter(x=>x.sit==='ja').length,'ja','#ef6c00')+card('Vendidos com margem baixa / negativa',L.filter(x=>x.q>0&&x.mgBaixa).length+' / '+L.filter(x=>x.q>0&&x.mg<0).length,'margem','#6a1b9a')+card('Parado ou excesso (a custo)',brl(par.reduce((a,x)=>a+(x.custo||0)*Math.max(0,x.estCap),0)),'parado','#e65100')+'</div>';
   $('topo').innerHTML=h;$('corpo').style.display='block';
   if(VIS==='forn')renderForn(L);else renderItens(L);met();
 }
 function renderForn(L){
   const G={};for(const x of L){const g=G[x.forn]||={forn:x.forn,n:0,un:0,valor:0,prev:0,rec:0,luc:0,rup:0,ja:0,mgb:0,est:0,parado:0};
-    g.rec+=x.rec;g.luc+=x.luc;g.est+=(x.custo||0)*Math.max(0,x.est);if(x.sug>0){g.n++;g.un+=x.sug;g.valor+=x.valor||0;g.prev+=x.prev||0;}if(x.sit==='ruptura')g.rup++;if(x.sit==='ja')g.ja++;if(x.q>0&&x.mgBaixa)g.mgb++;if(x.sit==='parado'||x.sit==='excesso')g.parado+=(x.custo||0)*Math.max(0,x.est);}
+    g.rec+=x.rec;g.luc+=x.luc;g.est+=(x.custo||0)*Math.max(0,x.estCap);g.cross=x.cross;if(x.sug>0){g.n++;g.un+=x.sug;g.valor+=x.valor||0;g.prev+=x.prev||0;}if(x.sit==='ruptura')g.rup++;if(x.sit==='ja')g.ja++;if(x.q>0&&x.mgBaixa)g.mgb++;if(x.sit==='parado'||x.sit==='excesso')g.parado+=(x.custo||0)*Math.max(0,x.estCap);}
   let F=Object.values(G).sort((a,b)=>(b.rup+b.ja)-(a.rup+a.ja)||b.valor-a.valor);if(Q)F=F.filter(g=>g.forn.toLowerCase().includes(Q));
   const cf=f=>(D.cfg||{})[f]||{};
   let h='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Por fornecedor</b><span style="flex:1"></span><input placeholder="Buscar fornecedor" value="'+esc(Q)+'" oninput="Q=this.value.toLowerCase();render()"><button class="aba" onclick="VIS=\'itens\';FORN=null;FIL=\'todos\';render()">Ver todos os itens</button></div>';
   h+='<table style="margin-top:8px"><tr><th class="l">Fornecedor</th><th>Prazo (dias)</th><th>Pedido mín.</th><th>Itens a comprar</th><th>Unidades</th><th>Valor da compra</th><th>Lucro previsto</th><th>Margem no período</th><th>Ruptura / já</th><th>Margem baixa</th><th>Estoque a custo</th><th>Parado/excesso</th></tr>';
   for(const g of F){const c=cf(g.forn),f=esc(g.forn).replace(/'/g,'&#39;'),abaixo=c.minimo&&g.valor>0&&g.valor<c.minimo;
-    h+='<tr class="forn" onclick="if(event.target.tagName!==\'INPUT\'){FORN=this.dataset.f;VIS=\'itens\';FIL=\'todos\';render()}" data-f="'+esc(g.forn)+'"><td class="l"><b>'+esc(g.forn)+'</b></td>'+
+    h+='<tr class="forn" onclick="if(event.target.tagName!==\'INPUT\'){FORN=this.dataset.f;VIS=\'itens\';FIL=\'todos\';render()}" data-f="'+esc(g.forn)+'"><td class="l"><b>'+esc(g.forn)+'</b>'+(g.cross?' <small title="Estoque do depósito Geral é do fornecedor (cross docking): não conta como capital parado">cross docking</small>':'')+'</td>'+
     '<td><input class="ed" type="number" placeholder="'+PAR.lead+'" value="'+(c.lead??'')+'" onchange="salvarCfg(this.closest(\'tr\').dataset.f,\'lead\',this.value)"></td>'+
     '<td><input class="ed" style="width:70px" type="number" placeholder="R$" value="'+(c.minimo??'')+'" onchange="salvarCfg(this.closest(\'tr\').dataset.f,\'minimo\',this.value)"></td>'+
     '<td>'+(g.n||'—')+'</td><td>'+(g.un?n0(g.un):'—')+'</td><td'+(abaixo?' style="color:#c62828" title="Abaixo do pedido mínimo do fornecedor"':'')+'>'+(g.valor?brl(g.valor)+(abaixo?' ⚠️':''):'—')+'</td><td style="color:#2e7d32">'+(g.prev?brl(g.prev):'—')+'</td><td>'+pc(g.rec>0?g.luc/g.rec:null)+'</td><td>'+(g.rup||g.ja?'<b style="color:#c62828">'+g.rup+'</b> / <b style="color:#ef6c00">'+g.ja+'</b>':'—')+'</td><td>'+(g.mgb||'—')+'</td><td>'+brl(g.est)+'</td><td>'+(g.parado?brl(g.parado):'—')+'</td></tr>';}
@@ -118,6 +119,7 @@ function met(){$('met').innerHTML='<b>Como a conta é feita</b><br>'+
  '• <b>Comprar</b> = venda/dia × (dias a cobrir + prazo + segurança) − estoque. Dá para mudar a quantidade na tabela (fica em azul) antes de baixar o CSV.<br>'+
  '• <b>Margem</b> = lucro ÷ receita das vendas do período, igual à Apuração (custo, tarifas, frete, imposto, ADS e devoluções). Item com margem negativa não entra na sugestão (marcado "Revisar margem"): primeiro ajustar preço ou custo.<br>'+
  '• <b>Curva ABC</b> pela receita do período: A = 80% da receita, B = próximos 15%, C = o resto. Itens A merecem mais segurança; C podem rodar mais enxutos.<br>'+
+ '• <b>Cross docking</b> (Jotavel): o estoque do Geral é do fornecedor, então não entra no estoque a custo nem em parado/excesso.<br>'+
  '• <b>Excesso</b> = estoque para mais de 3× o ciclo (dias a cobrir + prazo + segurança). <b>Parado</b> = tem estoque e não vendeu no período.<br>'+
  '• Atenção: se o item ficou sem estoque em parte do período, a venda/dia sai menor que a real (veja "vendeu em X de Y dias"). Prazo e pedido mínimo de cada fornecedor ficam gravados no painel.';}
 carregar();
