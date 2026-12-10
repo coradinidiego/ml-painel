@@ -740,9 +740,6 @@ CONTAS.forEach((c,i)=>{
 {const a=document.createElement('button');a.className='conta-tab geral';a.id='cb-precificacao';
  a.innerHTML='<span class="ct-logo" style="font-size:24px">💲</span><span class="ct-txt"><b>Precificação</b><small>Custos e margens por canal</small></span>';
  a.onclick=()=>{location.href='/precificacao';};bar.appendChild(a);}
-{const a=document.createElement('button');a.className='conta-tab geral';a.id='cb-compras';
- a.innerHTML='<span class="ct-logo" style="font-size:24px">🛒</span><span class="ct-txt"><b>Compras</b><small>Necessidade por fornecedor</small></span>';
- a.onclick=()=>{location.href='/compras';};bar.appendChild(a);}
 // Shopee fica dentro da Zagodini: chave Mercado Livre | Shopee
 // Cada conta tem a chave Mercado Livre | Shopee
 const SHP_LOJAS=['zagodini','mae','lufe'];
