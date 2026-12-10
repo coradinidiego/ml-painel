@@ -147,7 +147,7 @@ async function rodar(idx, { ini, fim, diasPedido = 60 } = {}) {
     // 3) Full real do ML (último "Envio para o Full"), kits abertos nos componentes
     const fullML = {}; let fullEm = null;
     const FP = ler(path.join(DIR, 'full_plano.json'), null), FC = FP?.contas?.find(c => c.idx === idx);
-    if (FC) {
+    if (FC && Date.now() - Date.parse(FP.em) < 2 * 864e5) {   // só se o levantamento do Full for recente (senão vale o depósito Full do Bling, que recebe os envios)
       fullEm = FP.em;
       for (const r of FC.reposicao || []) {
         const S = K(r.sku), comp = kits[S], n = (r.full || 0) + (r.transf || 0);
