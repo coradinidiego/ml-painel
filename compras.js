@@ -147,6 +147,7 @@ async function rodar(idx, { ini, fim, diasPedido = 60 } = {}) {
       const fr = l.receita > 0 ? Math.max(0, 1 - (l.devolucao || 0) / l.receita) : 1, qv = l.qtd * fr;   // unidades que ficaram vendidas
       if (qv <= 0.0001) continue;
       const rec = (l.receita || 0) - (l.devolucao || 0), luc = l.lucro || 0, S = K(l.sku), comp = kits[S];
+      if (!S) continue;   // linha sem código
       // kit: reparte entre os componentes pelo custo (sem custo, pela quantidade)
       const partes = Array.isArray(comp) && comp.length ? comp.map(c => ({ k: K(c.codigo), q: c.qtd, c: cm.custoComFonte(idx, c.codigo, erp)?.v })) : [{ k: S, q: 1, c: null }];
       const pesoTot = partes.reduce((a, p) => a + (p.c != null ? p.c * p.q : 0), 0), qTot = partes.reduce((a, p) => a + p.q, 0);
@@ -195,6 +196,13 @@ async function rodar(idx, { ini, fim, diasPedido = 60 } = {}) {
 module.exports = function (app) {
   const admin = (req, res) => { if (require('./auth').ativo() && !req.usuario?.admin) { res.status(403).json({ erro: 'só admin' }); return false; } return true; };
   for (const i of [0, 1, 2]) P[i] = ler(arq(i), null);
+  // todo dia às 5h (Brasília) refaz o levantamento das 3 empresas com o período padrão (últimos 90 dias), uma de cada vez
+  let ultimoAuto = null;
+  setInterval(async () => {
+    const h = hojeSP(), dia = ymd(h);
+    if (h.getUTCHours() !== 5 || ultimoAuto === dia) return; ultimoAuto = dia;
+    for (const i of [0, 1, 2]) { const b = P[i]?.base, n = b ? b.dias : 90; const fim = ymd(new Date(h.getTime() - 864e5)), ini = ymd(new Date(h.getTime() - n * 864e5)); await rodar(i, { ini, fim, diasPedido: P[i]?.diasPedido || 60 }).catch(() => {}); }
+  }, 10 * 60e3).unref?.();
   app.get('/compras', (req, res) => res.sendFile(path.join(__dirname, 'compras.html')));
   app.get('/compras/dados', (req, res) => { const i = +req.query.emp || 0; res.json({ ...(ST[i] || {}), plano: P[i], cfg: ler(ARQ_CFG, {})[i] || {} }); });
   app.post('/compras/rodar', require('express').json(), (req, res) => {
