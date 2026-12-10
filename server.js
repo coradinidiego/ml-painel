@@ -2158,7 +2158,20 @@ async function avisarErroBoost(k, nome, msg) {
   try { const esc = t => String(t ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     await require('./telegram').sendTelegram('⚠️ <b>Impulsionar Shopee com erro - ' + esc(nome) + '</b>\n' + esc(msg)); } catch (e) {}
 }
-async function boostTodas() { for (const k of Object.keys(SHP)) await cicloBoost(k).catch(e => { console.log('[boost] ' + k + ' erro: ' + e.message); return avisarErroBoost(k, SHP[k]?.cache?.nome || k, e.message); }); }
+// Falha passageira de rede/Shopee (timeout, conexão caída, 5xx): o ciclo roda de novo em 10 min, então só avisa no Telegram
+// se repetir 3 rodadas seguidas (~30 min). Erro de outro tipo avisa na hora.
+const _falhaBoost = {};
+const passageiro = m => /timeout|ECONNRESET|ETIMEDOUT|ECONNABORTED|socket hang up|EAI_AGAIN|ENOTFOUND|\b50[234]\b|network/i.test(String(m || ''));
+async function boostTodas() {
+  for (const k of Object.keys(SHP)) {
+    try { await cicloBoost(k); _falhaBoost[k] = 0; }
+    catch (e) {
+      console.log('[boost] ' + k + ' erro: ' + e.message);
+      const n = _falhaBoost[k] = (_falhaBoost[k] || 0) + 1;
+      if (!passageiro(e.message) || n >= 3) await avisarErroBoost(k, SHP[k]?.cache?.nome || k, e.message + (n >= 3 ? ' (' + n + ' rodadas seguidas)' : ''));
+    }
+  }
+}
 setInterval(boostTodas, 10 * 60 * 1000);
 setTimeout(boostTodas, 3 * 60 * 1000);
 app.get('/shopee/boost', (req, res) => { const { medicao, ...b } = boostSt[lojaDe(req)] || { ativo: true }; res.json(b); });
