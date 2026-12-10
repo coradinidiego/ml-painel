@@ -19,6 +19,8 @@
  *                semvenda: vendas orgânicas 15d ≥ 3 e ≥ 1,5× as da saída · margem: margem ≥ 12%
  *                prejuizo: margem ≥ 12% e acima do ACOS que tinha · manual: margem ≥ 12% e ≥ 3 orgânicas
  *              Histórico de saídas/voltas: apuracao_cache/ads_saidas.json
+ *              Também entra aqui (religar) anúncio pausado no ADS sem gasto há 15+ dias e sem registro de saída, com estoque,
+ *              margem ≥ 12% e ≥ 3 vendas orgânicas em 15 dias
  *
  * Roda sozinho todo dia às 7h (Brasília), grava em apuracao_cache/ads_plano.json e manda o resumo no Telegram.
  *  GET  /ml/ads-plano                    último plano (?recalcular=1 refaz)
@@ -300,6 +302,13 @@ function planoConta(c, Q, S, L60) {   // Q = 15 dias, S = 7 dias, L60 = { dias, 
       if (v?.quarentena) { quarentena.push({ ...b, tipo: 'quarentena', faltam: v.faltam, prazo: v.prazo, saida: v.saida }); continue; }
       if (v?.pode) { recs.push({ ...b, tipo: 'voltar', peso: (x.organicas || 0) * (x.margem?.lucro || 0), sugestao: { budget: ORC_TESTE, acos_target: Math.max(ACOS_MIN, Math.floor(m / 3)) }, motivo: v.motivo, saida: v.saida }); continue; }
       if (v || x.custo > 0) continue;   // saiu e ainda não mudou nada · ou acabou de sair
+      // religar: anúncio pausado no ADS há tempo (sem gasto nos 15 dias e sem registro de saída no painel — pausado antes do controle
+      // de quarentena ou direto no ML) que hoje tem margem e vendas orgânicas → volta em teste (R$ 10/dia), igual ao "voltar" (pedido do Diego 10/12)
+      if (x.campanha && x.status === 'paused' && (x.estoque ?? 1) > 0 && m != null && m >= 12 && (x.organicas || 0) >= 3) {
+        recs.push({ ...b, tipo: 'voltar', religar: true, peso: (x.organicas || 0) * (x.margem?.lucro || 0), sugestao: { budget: ORC_TESTE, acos_target: Math.max(ACOS_MIN, Math.floor(m / 3)) },
+          motivo: `pausado no ADS (sem gasto há mais de 15 dias) · ${x.organicas || 0} venda(s) ${x.organicasPedidos ? 'nos pedidos do ML' : 'orgânica(s)'} em 15 dias · margem ${m}% → religar em teste` });
+        continue;
+      }
       if (!((!x.campanha || x.status === 'idle' || x.status === 'deleted') && (x.estoque ?? 1) > 0 && m != null && m >= 12 && (x.organicas || 0) >= 3)) continue;
       // (custo > 0 nos 15 dias = esteve no ADS e foi tirado: não sugere voltar)
       recs.push({ ...b, tipo: 'criar', peso: (x.organicas || 0) * (x.margem?.lucro || 0) + (x.recomendado ? 5 : 0), sugestao: { budget: ORC_PADRAO, acos_target: acosAlvo(m) },
@@ -366,7 +375,7 @@ function textoTelegram(p) {
     const R = c.resumo, L = c.recs;
     linhas.push(`\n<b>${c.conta}</b> · 7 dias: ADS ${brl(R.custo7)} → vendas ${brl(R.vendas7)} · lucro depois do ADS ${brl(R.lucro7)}`);
     linhas.push(`   lucro total dos anúncios (orgânico + ADS): ${brl(R.lucroTotal7)}` + (R.pctAds7 != null ? ` · o ADS ficou com ${R.pctAds7}% do lucro das vendas dele` : ''));
-    const t = [['⛔ tirar do ADS', 'remover'], ['🎯 subir ROAS objetivo', 'acos'], ['📐 apertar ROAS (ADS leva +50% do lucro)', 'apertar'], ['💰 subir orçamento', 'orcamento'], ['➕ criar campanha', 'criar'], ['🔁 testar volta ao ADS', 'voltar']].filter(([, k]) => n(L, k)).map(([r, k]) => `${r}: ${n(L, k)}`);
+    const t = [['⛔ tirar do ADS', 'remover'], ['🎯 subir ROAS objetivo', 'acos'], ['📐 apertar ROAS (ADS leva +50% do lucro)', 'apertar'], ['💰 subir orçamento', 'orcamento'], ['➕ criar campanha', 'criar'], ['🔁 religar no ADS (teste)', 'voltar']].filter(([, k]) => n(L, k)).map(([r, k]) => `${r}: ${n(L, k)}`);
     linhas.push(t.length ? t.join(' · ') : '✅ nada a fazer');
     for (const r of L.filter(r => r.tipo === 'remover').slice(0, 3)) linhas.push(`   • ${(r.titulo || r.item || '').slice(0, 40)} — ${r.motivo}`);
     if (c.aprendizagem?.length) linhas.push(`   🎓 ${c.aprendizagem.length} campanha(s) em aprendizagem (criada ou alterada há menos de ${APRENDIZ} dias): não mexer`);
