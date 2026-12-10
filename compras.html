@@ -1,0 +1,124 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Compras</title><style>
+body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f0f2f5;color:#1a1a2e}
+.top{background:#0d1b2a;color:#fff;padding:14px 24px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.top a{color:#ffd60a;font-size:13px}
+.box{background:#fff;border:1px solid #e6e6e6;border-radius:12px;padding:14px 18px;margin:14px auto;max-width:1400px;overflow-x:auto}
+select,input,button{padding:7px 9px;border:1px solid #ccc;border-radius:8px;font-size:13px}button{background:#0d1b2a;color:#fff;border:none;cursor:pointer;font-weight:600}button:disabled{opacity:.5}
+.par{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:#444}.par input[type=number]{width:58px;padding:4px 6px}
+.cards{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.card{flex:1;min-width:150px;border:1px solid #eee;border-radius:10px;padding:9px 12px;font-size:12px;color:#666;cursor:default}.card b{display:block;font-size:19px;color:#1a1a2e;margin-top:2px}.card.cl{cursor:pointer}.card.cl:hover{border-color:#0d1b2a}
+table{width:100%;border-collapse:collapse;font-size:12.5px}td,th{padding:6px 7px;border-bottom:1px solid #f1f1f1;text-align:right;white-space:nowrap}th{position:sticky;top:0;background:#fafafa;font-weight:600;cursor:pointer}.l{text-align:left;white-space:normal}
+small{color:#888}.mg{display:inline-block;min-width:50px;text-align:center;padding:2px 6px;border-radius:6px;font-weight:600}.m0{background:#ffcdd2;color:#b71c1c}.m1{background:#fff59d;color:#7a5d00}.m2{background:#c8e6c9;color:#1b5e20}.m3{background:#2e7d32;color:#fff}
+.sit{display:inline-block;padding:2px 7px;border-radius:10px;font-size:11px;font-weight:600}.s-ruptura{background:#c62828;color:#fff}.s-ja{background:#ef6c00;color:#fff}.s-comprar{background:#1565c0;color:#fff}.s-ok{background:#e8f5e9;color:#2e7d32}.s-excesso{background:#fff3e0;color:#e65100}.s-parado{background:#eee;color:#555}.s-revisar{background:#6a1b9a;color:#fff}
+.abc{display:inline-block;width:18px;text-align:center;border-radius:4px;font-weight:700;font-size:11px}.aA{background:#2e7d32;color:#fff}.aB{background:#90caf9}.aC{background:#eee}
+.abas{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.aba{background:#f4f5f7;color:#333;border:1px solid #e3e3e3;font-weight:500}.aba.on{background:#0d1b2a;color:#fff}
+tr.forn{cursor:pointer}tr.forn:hover td{background:#f7f9fc}.ed{width:52px;padding:3px 5px;font-size:12px}.sug{width:62px;padding:3px 5px;font-size:12px;font-weight:600}
+.aviso{background:#fff8e1;border:1px solid #ffe082;border-radius:8px;padding:8px 12px;font-size:12.5px;margin:8px 0}.err{background:#ffebee;border-color:#ef9a9a}
+.met{font-size:12px;color:#555;line-height:1.55}.met b{color:#1a1a2e}
+</style></head><body>
+<div class="top"><b>🛒 Compras</b><span style="font-size:12px;opacity:.75">necessidade de compra por fornecedor</span><span style="flex:1"></span>
+<select id="emp" onchange="carregar()"><option value="0">Zagodini</option><option value="1">Com Amor de Mãe</option><option value="2">Lufe</option></select>
+<select id="per" onchange="perMudou()"><option value="30">Últimos 30 dias</option><option value="60">Últimos 60 dias</option><option value="90" selected>Últimos 90 dias</option><option value="mes">Mês passado</option><option value="x">Período…</option></select>
+<span id="perx" style="display:none"><input type="date" id="ini"> a <input type="date" id="fim"></span>
+<button id="btr" onclick="rodar()" style="background:#2e7d32">↻ Atualizar levantamento</button><a href="/painel.html">← Painel</a></div>
+<div class="box" id="topo">Carregando…</div>
+<div class="box" id="corpo" style="display:none"></div>
+<div class="box met" id="met"></div>
+<script>
+const $=id=>document.getElementById(id),esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const brl=v=>v==null||!isFinite(v)?'—':'R$ '+Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+const n0=v=>v==null||!isFinite(v)?'—':Math.round(v).toLocaleString('pt-BR'),n1=v=>v==null||!isFinite(v)?'—':(Math.round(v*10)/10).toLocaleString('pt-BR');
+const pc=v=>v==null||!isFinite(v)?'—':'<span class="mg '+(v<0.05?'m0':v<0.10?'m1':v<0.15?'m2':'m3')+'">'+(v*100).toFixed(1).replace('.',',')+'%</span>';
+const dt=s=>s?s.split('-').reverse().join('/'):'—';
+let D=null,T=null,VIS='forn',FORN=null,FIL='todos',Q='',ORD={k:'prio',d:-1},EDIT={};
+const PAR=(()=>{const d={hor:30,cresc:0,seg:7,lead:10,mg:8,full:1,rec:1,neg:1};try{return {...d,...JSON.parse(localStorage.getItem('cmp_par')||'{}')}}catch(e){return d}})();
+function setPar(k,v){PAR[k]=typeof PAR[k]==='number'?(+v||0):v;try{localStorage.setItem('cmp_par',JSON.stringify(PAR))}catch(e){}render();}
+function perMudou(){$('perx').style.display=$('per').value==='x'?'inline':'none';}
+function periodo(){const v=$('per').value,h=new Date(Date.now()-3*3600e3),ymd=d=>d.toISOString().slice(0,10);
+  if(v==='x')return {ini:$('ini').value,fim:$('fim').value};
+  if(v==='mes'){const a=new Date(Date.UTC(h.getUTCFullYear(),h.getUTCMonth()-1,1)),b=new Date(Date.UTC(h.getUTCFullYear(),h.getUTCMonth(),0));return {ini:ymd(a),fim:ymd(b)};}
+  const fim=new Date(h-864e5),ini=new Date(h-(+v)*864e5);return {ini:ymd(ini),fim:ymd(fim)};}
+async function carregar(){clearTimeout(T);const e=$('emp').value;try{D=await fetch('/compras/dados?emp='+e).then(r=>r.json());}catch(x){$('topo').innerHTML='Erro ao carregar.';return;}
+  EDIT={};render();if(D.rodando)T=setTimeout(carregar,4000);}
+async function rodar(){const p=periodo();if(!p.ini||!p.fim){alert('Escolha o período');return;}
+  const r=await fetch('/compras/rodar',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({emp:+$('emp').value,...p})}).then(r=>r.json()).catch(e=>({erro:e.message}));
+  if(r.erro){alert(r.erro);return;}setTimeout(carregar,1500);}
+async function salvarCfg(forn,k,v){const r=await fetch('/compras/cfg',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({emp:+$('emp').value,forn,[k]:v===''?null:+v})}).then(r=>r.json()).catch(e=>({erro:e.message}));
+  if(r.erro){alert(r.erro);return;}D.cfg=r.cfg;render();}
+function calc(x){
+  const P=D.plano,cf=(D.cfg||{})[x.forn]||{},dias=P.base.dias,dia=x.q/dias*(1+PAR.cresc/100),lead=cf.lead??PAR.lead,seg=cf.seg??PAR.seg;
+  const full=PAR.full?(x.fullML??x.fullBling??0):0,est=(x.geral||0)+full+(PAR.rec?(x.receber||0):0);
+  const pp=dia*(lead+seg),alvo=dia*(PAR.hor+lead+seg),mg=x.rec>0?x.luc/x.rec:null,lun=x.q>0?x.luc/x.q:null,cob=dia>0?est/dia:null;
+  let sug=Math.max(0,Math.ceil(alvo-est-1e-9));
+  let sit=x.q<=0?(est>0?'parado':'semvenda'):est<=0?'ruptura':est<=pp?'ja':sug>0?'comprar':cob!=null&&cob>3*(PAR.hor+lead+seg)?'excesso':'ok';
+  const neg=mg!=null&&mg<0;if(neg&&PAR.neg&&sug>0){sit='revisar';sug=0;}
+  const k=x.sku;if(EDIT[k]!=null)sug=EDIT[k];
+  return {dia,lead,seg,est,full,pp,alvo,sug,sit,mg,lun,cob,mgBaixa:mg!=null&&mg<PAR.mg/100,valor:x.custo!=null?sug*x.custo:null,prev:lun!=null?sug*lun:null,dias};
+}
+function linhas(){const P=D.plano;const L=P.itens.map(x=>({...x,...calc(x)}));
+  // curva ABC pela receita do período (A = 80% da receita, B = próximos 15%, C = resto)
+  const tot=L.reduce((a,x)=>a+Math.max(0,x.rec),0);let ac=0;[...L].sort((a,b)=>b.rec-a.rec).forEach(x=>{ac+=Math.max(0,x.rec);x.abc=x.rec<=0?'C':ac<=tot*0.8+1e-6?'A':ac<=tot*0.95+1e-6?'B':'C';});
+  const pr={ruptura:6,ja:5,revisar:4,comprar:3,excesso:1,ok:2,parado:0,semvenda:-1};L.forEach(x=>x.prio=pr[x.sit]*1e9+(x.abc==='A'?3e8:x.abc==='B'?2e8:1e8)+(x.prev||0));return L;}
+const SIT={ruptura:'Ruptura',ja:'Comprar já',comprar:'Comprar',revisar:'Revisar margem',ok:'OK',excesso:'Excesso',parado:'Parado',semvenda:'Sem venda'};
+function render(){
+  const P=D?.plano,st=D||{};let h='';
+  const inp=(k,t,suf)=>'<label>'+t+' <input type="number" value="'+PAR[k]+'" onchange="setPar(\''+k+'\',this.value)"> '+(suf||'')+'</label>';
+  const chk=(k,t)=>'<label><input type="checkbox" '+(PAR[k]?'checked':'')+' onchange="setPar(\''+k+'\',this.checked?1:0)"> '+t+'</label>';
+  h+='<div class="par">'+inp('hor','Comprar para','dias de venda')+inp('cresc','Crescimento esperado','%')+inp('lead','Prazo do fornecedor (padrão)','dias')+inp('seg','Estoque de segurança','dias')+inp('mg','Margem mín.','%')+chk('full','Contar estoque do Full')+chk('rec','Contar pedidos de compra em aberto')+chk('neg','Não sugerir item com margem negativa')+'</div>';
+  if(st.rodando)h+='<div class="aviso">⏳ Levantando… '+esc(st.fase||'')+' (pode levar alguns minutos — vendas da Apuração, estoque do ERP e pedidos de compra)</div>';
+  if(st.erro)h+='<div class="aviso err">⚠️ '+esc(st.erro)+'</div>';
+  if(!P){$('topo').innerHTML=h+'<div class="aviso">Nenhum levantamento ainda para esta empresa. Escolha o período base e clique em <b>Atualizar levantamento</b>.</div>';$('corpo').style.display='none';met();return;}
+  const L=linhas(),soma=(A,k)=>A.reduce((a,x)=>a+(x[k]||0),0),comp=L.filter(x=>x.sug>0);
+  h+='<div style="font-size:12px;color:#666;margin-top:8px">Levantamento de '+new Date(P.em).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})+' · vendas de <b>'+dt(P.base.ini)+'</b> a <b>'+dt(P.base.fim)+'</b> ('+P.base.dias+' dias, todos os canais) · '+(P.fullEm?'Full do ML de '+new Date(P.fullEm).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):D.plano.idx===2?'Lufe sem Full':'Full do ML: rode o "Envio para o Full" para usar o estoque real (usando o depósito Full do Bling)')+(P.pedidosCompra?.length?' · '+P.pedidosCompra.length+' pedido(s) de compra em aberto nos últimos '+P.diasPedido+' dias':'')+'</div>';
+  const card=(t,v,f,c)=>'<div class="card'+(f?' cl':'')+'"'+(f?' onclick="FIL=\''+f+'\';VIS=\'itens\';FORN=null;render()"':'')+'>'+t+'<b style="color:'+(c||'#1a1a2e')+'">'+v+'</b></div>';
+  const par=L.filter(x=>x.sit==='parado'||x.sit==='excesso');
+  h+='<div class="cards">'+card('Itens para comprar',comp.length,'comprar')+card('Valor da compra sugerida',brl(soma(comp,'valor')))+card('Lucro previsto da compra',brl(soma(comp,'prev')),null,'#2e7d32')+card('Ruptura (vendendo e zerado)',L.filter(x=>x.sit==='ruptura').length,'ruptura','#c62828')+card('Comprar já (abaixo do ponto de pedido)',L.filter(x=>x.sit==='ja').length,'ja','#ef6c00')+card('Vendidos com margem baixa / negativa',L.filter(x=>x.q>0&&x.mgBaixa).length+' / '+L.filter(x=>x.q>0&&x.mg<0).length,'margem','#6a1b9a')+card('Parado ou excesso (a custo)',brl(par.reduce((a,x)=>a+(x.custo||0)*Math.max(0,x.est),0)),'parado','#e65100')+'</div>';
+  $('topo').innerHTML=h;$('corpo').style.display='block';
+  if(VIS==='forn')renderForn(L);else renderItens(L);met();
+}
+function renderForn(L){
+  const G={};for(const x of L){const g=G[x.forn]||={forn:x.forn,n:0,un:0,valor:0,prev:0,rec:0,luc:0,rup:0,ja:0,mgb:0,est:0,parado:0};
+    g.rec+=x.rec;g.luc+=x.luc;g.est+=(x.custo||0)*Math.max(0,x.est);if(x.sug>0){g.n++;g.un+=x.sug;g.valor+=x.valor||0;g.prev+=x.prev||0;}if(x.sit==='ruptura')g.rup++;if(x.sit==='ja')g.ja++;if(x.q>0&&x.mgBaixa)g.mgb++;if(x.sit==='parado'||x.sit==='excesso')g.parado+=(x.custo||0)*Math.max(0,x.est);}
+  let F=Object.values(G).sort((a,b)=>(b.rup+b.ja)-(a.rup+a.ja)||b.valor-a.valor);if(Q)F=F.filter(g=>g.forn.toLowerCase().includes(Q));
+  const cf=f=>(D.cfg||{})[f]||{};
+  let h='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Por fornecedor</b><span style="flex:1"></span><input placeholder="Buscar fornecedor" value="'+esc(Q)+'" oninput="Q=this.value.toLowerCase();render()"><button class="aba" onclick="VIS=\'itens\';FORN=null;FIL=\'todos\';render()">Ver todos os itens</button></div>';
+  h+='<table style="margin-top:8px"><tr><th class="l">Fornecedor</th><th>Prazo (dias)</th><th>Pedido mín.</th><th>Itens a comprar</th><th>Unidades</th><th>Valor da compra</th><th>Lucro previsto</th><th>Margem no período</th><th>Ruptura / já</th><th>Margem baixa</th><th>Estoque a custo</th><th>Parado/excesso</th></tr>';
+  for(const g of F){const c=cf(g.forn),f=esc(g.forn).replace(/'/g,'&#39;'),abaixo=c.minimo&&g.valor>0&&g.valor<c.minimo;
+    h+='<tr class="forn" onclick="if(event.target.tagName!==\'INPUT\'){FORN=this.dataset.f;VIS=\'itens\';FIL=\'todos\';render()}" data-f="'+esc(g.forn)+'"><td class="l"><b>'+esc(g.forn)+'</b></td>'+
+    '<td><input class="ed" type="number" placeholder="'+PAR.lead+'" value="'+(c.lead??'')+'" onchange="salvarCfg(this.closest(\'tr\').dataset.f,\'lead\',this.value)"></td>'+
+    '<td><input class="ed" style="width:70px" type="number" placeholder="R$" value="'+(c.minimo??'')+'" onchange="salvarCfg(this.closest(\'tr\').dataset.f,\'minimo\',this.value)"></td>'+
+    '<td>'+(g.n||'—')+'</td><td>'+(g.un?n0(g.un):'—')+'</td><td'+(abaixo?' style="color:#c62828" title="Abaixo do pedido mínimo do fornecedor"':'')+'>'+(g.valor?brl(g.valor)+(abaixo?' ⚠️':''):'—')+'</td><td style="color:#2e7d32">'+(g.prev?brl(g.prev):'—')+'</td><td>'+pc(g.rec>0?g.luc/g.rec:null)+'</td><td>'+(g.rup||g.ja?'<b style="color:#c62828">'+g.rup+'</b> / <b style="color:#ef6c00">'+g.ja+'</b>':'—')+'</td><td>'+(g.mgb||'—')+'</td><td>'+brl(g.est)+'</td><td>'+(g.parado?brl(g.parado):'—')+'</td></tr>';}
+  h+='</table>';$('corpo').innerHTML=h;}
+function ordenar(k){ORD=ORD.k===k?{k,d:-ORD.d}:{k,d:(k==='sku'||k==='nome'||k==='forn')?1:-1};render();}
+function setSug(sku,v){EDIT[sku]=v===''?null:Math.max(0,+v||0);if(EDIT[sku]==null)delete EDIT[sku];render();}
+function renderItens(L){
+  let A=FORN?L.filter(x=>x.forn===FORN):L;
+  const f={todos:x=>x.q>0||x.est>0||x.sug>0,comprar:x=>x.sug>0,ruptura:x=>x.sit==='ruptura',ja:x=>x.sit==='ja',margem:x=>x.q>0&&x.mgBaixa,parado:x=>x.sit==='parado'||x.sit==='excesso',revisar:x=>x.sit==='revisar'}[FIL]||(x=>1);
+  A=A.filter(f);if(Q)A=A.filter(x=>(x.sku+' '+x.nome+' '+x.forn).toLowerCase().includes(Q));
+  const k=ORD.k;A.sort((a,b)=>{const va=a[k],vb=b[k];if(va==null&&vb==null)return 0;if(va==null)return 1;if(vb==null)return -1;return (typeof va==='string'?va.localeCompare(vb):va-vb)*ORD.d;});
+  const ab=(id,t)=>'<button class="aba'+(FIL===id?' on':'')+'" onclick="FIL=\''+id+'\';render()">'+t+'</button>';
+  const cf=FORN?((D.cfg||{})[FORN]||{}):{},soma=(B,k)=>B.reduce((a,x)=>a+(x[k]||0),0),comp=A.filter(x=>x.sug>0);
+  let h='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="aba" onclick="VIS=\'forn\';FORN=null;render()">← Fornecedores</button><b>'+(FORN?esc(FORN):'Todos os fornecedores')+'</b>'+(FORN?'<small>prazo '+(cf.lead??PAR.lead)+' dias'+(cf.minimo?' · pedido mínimo '+brl(cf.minimo):'')+'</small>':'')+'<span style="flex:1"></span><input placeholder="Buscar código ou produto" value="'+esc(Q)+'" oninput="Q=this.value.toLowerCase();render()"><button onclick="csv()" style="background:#2e7d32">⬇ Pedido de compra (CSV)</button></div>';
+  h+='<div class="abas">'+ab('todos','Todos')+ab('comprar','Para comprar')+ab('ruptura','Ruptura')+ab('ja','Comprar já')+ab('margem','Margem baixa')+ab('revisar','Margem negativa (não sugeridos)')+ab('parado','Parado / excesso')+'</div>';
+  if(comp.length)h+='<div style="font-size:12.5px;margin-bottom:6px">Compra deste filtro: <b>'+comp.length+'</b> itens · <b>'+n0(soma(comp,'sug'))+'</b> un. · <b>'+brl(soma(comp,'valor'))+'</b> · lucro previsto <b style="color:#2e7d32">'+brl(soma(comp,'prev'))+'</b>'+(cf.minimo&&soma(comp,'valor')<cf.minimo?' · <span style="color:#c62828">⚠️ abaixo do pedido mínimo</span>':'')+'</div>';
+  const th=(t,k,c,tt)=>'<th'+(c?' class="'+c+'"':'')+(tt?' title="'+tt+'"':'')+' onclick="ordenar(\''+k+'\')">'+t+(ORD.k===k?(ORD.d>0?' ▲':' ▼'):'')+'</th>';
+  h+='<table><tr>'+th('Situação','prio','l')+th('Produto','nome','l')+(FORN?'':th('Fornecedor','forn','l'))+th('ABC','rec','','Curva ABC pela receita do período')+th('Vendas','q','','Unidades vendidas no período (kits abertos nos componentes)')+th('Por dia','dia')+th('Margem','mg','','Lucro ÷ receita no período (já com tarifas, frete, imposto, ADS e devoluções)')+th('Lucro/un','lun')+th('Custo','custo')+th('Geral','geral')+th('Full','full')+th('A receber','receber','','Pedidos de compra em aberto no Bling')+th('Cobertura','cob','','Dias que o estoque atual dura no ritmo de venda')+th('Ponto de pedido','pp','','Venda/dia × (prazo + segurança)')+th('Comprar','sug')+th('Valor','valor')+th('Lucro prev.','prev')+'</tr>';
+  for(const x of A.slice(0,600)){
+    const canais=Object.entries(x.canais||{}).sort((a,b)=>b[1]-a[1]).map(([c,n])=>c.replace('Mercado Livre','ML')+' '+n0(n)).join(' · ');
+    h+='<tr><td class="l"><span class="sit s-'+x.sit+'">'+SIT[x.sit]+'</span></td><td class="l" style="max-width:340px"><b>'+esc(x.sku)+'</b> '+esc(x.nome)+(x.semCadastro?' <small style="color:#c62828">(não achei no ERP)</small>':'')+'<br><small>'+(canais||'sem venda no período')+(x.comoKit?' · '+n0(x.comoKit)+' em kits':'')+(x.q>0?' · vendeu em '+x.diasVenda+' de '+x.dias+' dias':'')+(x.pedidosCompra?.length?' · pedido de compra '+x.pedidosCompra.join(', '):'')+'</small></td>'+
+    (FORN?'':'<td class="l"><small>'+esc(x.forn)+'</small></td>')+'<td><span class="abc a'+x.abc+'">'+x.abc+'</span></td><td>'+n0(x.q)+'</td><td>'+n1(x.dia)+'</td><td>'+pc(x.mg)+'</td><td>'+brl(x.lun)+'</td><td>'+brl(x.custo)+'</td><td>'+n0(x.geral)+'</td><td>'+(PAR.full?n0(x.full):'<small>'+n0(x.fullML??x.fullBling)+'</small>')+(x.fullML==null&&x.fullBling!=null&&PAR.full?'<br><small>Bling</small>':'')+'</td><td>'+(x.receber?n0(x.receber):'—')+'</td><td>'+(x.cob==null?'—':n0(x.cob)+' d')+'</td><td>'+n0(x.pp)+'</td>'+
+    '<td><input class="sug" type="number" value="'+x.sug+'" data-s="'+esc(x.sku)+'" onchange="setSug(this.dataset.s,this.value)"'+(EDIT[x.sku]!=null?' style="border-color:#1565c0"':'')+'></td><td>'+(x.sug?brl(x.valor):'—')+'</td><td style="color:#2e7d32">'+(x.sug&&x.prev!=null?brl(x.prev):'—')+'</td></tr>';}
+  h+='</table>'+(A.length>600?'<small>mostrando 600 de '+A.length+' — use a busca</small>':'');$('corpo').innerHTML=h;}
+function csv(){const L=linhas().filter(x=>(FORN?x.forn===FORN:1)&&x.sug>0);if(!L.length){alert('Nada para comprar neste filtro.');return;}
+  const e=v=>'"'+String(v??'').replace(/"/g,'""')+'"',cab=['Fornecedor','Código','Produto','Quantidade','Custo unitário','Total','Venda/dia','Estoque Geral','Full','A receber','Cobertura (dias)','Margem %'];
+  const t='\ufeff'+[cab,...L.map(x=>[x.forn,x.sku,x.nome,x.sug,(x.custo??'').toString().replace('.',','),(x.valor!=null?x.valor.toFixed(2):'').replace('.',','),(Math.round(x.dia*10)/10).toString().replace('.',','),x.geral??'',x.full??'',x.receber||'',x.cob==null?'':Math.round(x.cob),x.mg==null?'':(x.mg*100).toFixed(1).replace('.',',')])].map(l=>l.map(e).join(';')).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/csv'}));a.download='compra_'+(FORN||'todos').replace(/[^\w]+/g,'_')+'_'+new Date().toISOString().slice(0,10)+'.csv';a.click();}
+function met(){$('met').innerHTML='<b>Como a conta é feita</b><br>'+
+ '• <b>Venda por dia</b> = unidades vendidas no período base ÷ dias do período × (1 + crescimento). Kits vendidos entram nos componentes pela composição do ERP; devoluções saem.<br>'+
+ '• <b>Estoque</b> = depósito Geral + Full (real do ML pelo último "Envio para o Full"; sem ele, o depósito Full do Bling) + pedidos de compra em aberto no Bling (opcional).<br>'+
+ '• <b>Ponto de pedido</b> = venda/dia × (prazo do fornecedor + segurança). Abaixo dele é <b>Comprar já</b>: a compra chega depois que o estoque acaba.<br>'+
+ '• <b>Comprar</b> = venda/dia × (dias a cobrir + prazo + segurança) − estoque. Dá para mudar a quantidade na tabela (fica em azul) antes de baixar o CSV.<br>'+
+ '• <b>Margem</b> = lucro ÷ receita das vendas do período, igual à Apuração (custo, tarifas, frete, imposto, ADS e devoluções). Item com margem negativa não entra na sugestão (marcado "Revisar margem"): primeiro ajustar preço ou custo.<br>'+
+ '• <b>Curva ABC</b> pela receita do período: A = 80% da receita, B = próximos 15%, C = o resto. Itens A merecem mais segurança; C podem rodar mais enxutos.<br>'+
+ '• <b>Excesso</b> = estoque para mais de 3× o ciclo (dias a cobrir + prazo + segurança). <b>Parado</b> = tem estoque e não vendeu no período.<br>'+
+ '• Atenção: se o item ficou sem estoque em parte do período, a venda/dia sai menor que a real (veja "vendeu em X de Y dias"). Prazo e pedido mínimo de cada fornecedor ficam gravados no painel.';}
+carregar();
+</script></body></html>

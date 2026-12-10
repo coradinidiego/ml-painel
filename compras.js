@@ -1,0 +1,199 @@
+/**
+ * Compras — necessidade de compra por fornecedor (Zagodini, Com Amor de Mãe e Lufe).
+ *
+ * Por produto (unitário — kits vendidos viram os componentes pela composição do ERP):
+ *  - vendas, receita e lucro do período base (mesma apuração da tela Apuração, todos os canais, já com ADS e devoluções)
+ *  - estoque: Bling = depósito Geral e depósito Full (Zagodini/Mãe) · Tiny = saldo (Lufe)
+ *    + Full real do Mercado Livre (último "Envio para o Full") quando houver
+ *  - a receber: pedidos de compra em aberto no Bling (últimos N dias)
+ *  - fornecedor (cadastro do ERP) e custo (ERP)
+ * A conta de quanto comprar (previsão, prazo do fornecedor, estoque de segurança, crescimento) é feita na tela.
+ *
+ *  GET  /compras                 página
+ *  GET  /compras/dados?emp=0     último levantamento + andamento
+ *  POST /compras/rodar  { emp, ini, fim, diasPedido }  refaz o levantamento (segundo plano)
+ *  GET  /compras/cfg  · POST /compras/cfg { emp, forn, lead, minimo, obs }   prazo de entrega / pedido mínimo por fornecedor
+ */
+const fs = require('fs');
+const path = require('path');
+const DATA = require('./dados');
+
+const DIR = path.join(DATA, 'apuracao_cache');
+const arq = idx => path.join(DIR, `compras_${idx}.json`);
+const ARQ_CFG = path.join(DATA, 'compras_cfg.json');
+const EMPS = { 0: { key: 'zagodini', nome: 'Zagodini', erp: 'bling' }, 1: { key: 'mae', nome: 'Com Amor de Mãe', erp: 'bling' }, 2: { key: 'lufe', nome: 'Lufe', erp: 'tiny' } };
+const ler = (f, d) => { try { return JSON.parse(fs.readFileSync(f)); } catch (e) { return d; } };
+const gravar = (f, o) => { try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(o)); } catch (e) {} };
+const delay = ms => new Promise(r => setTimeout(r, ms));
+const K = s => String(s || '').trim().toUpperCase();
+const r2 = v => Math.round((+v || 0) * 100) / 100;
+const hojeSP = () => new Date(Date.now() - 3 * 3600e3);
+const ymd = d => d.toISOString().slice(0, 10);
+const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1;
+
+const ST = {};   // idx → { rodando, fase, erro, inicio }
+const P = {};    // idx → resultado
+
+async function blingGet(c, url, params, t = 0) {
+  try { await delay(360); return (await c.get(url, { params, timeout: 30000 })).data; }
+  catch (e) { if ((e.response?.status === 429 || !e.response) && t < 6) { await delay(1500 * (t + 1)); return blingGet(c, url, params, t + 1); } throw e; }
+}
+
+/** Estoque Bling: { CODIGO: { id, nome, geral, full, kit } } — só produtos simples (kits e pais de variação não têm saldo próprio) */
+async function estoqueBling(idx, st) {
+  const c = require('./bling').client(idx), prods = {};
+  st.fase = 'estoque no Bling: produtos';
+  for (let pagina = 1; pagina <= 300; pagina++) {
+    const d = await blingGet(c, '/produtos', { limite: 100, pagina, criterio: 2 });   // criterio 2 = ativos
+    for (const p of d.data || []) if (p.codigo) prods[K(p.codigo)] = { id: p.id, nome: p.nome, formato: p.formato, codigo: p.codigo };
+    if ((d.data || []).length < 100) break;
+  }
+  const deps = (await blingGet(c, '/depositos')).data || [];
+  const ehFull = new Set(deps.filter(d => /full|fulfillment/i.test(d.descricao || '')).map(d => String(d.id)));
+  const ign = new Set(deps.filter(d => d.desconsiderarSaldo && !ehFull.has(String(d.id))).map(d => String(d.id)));
+  const simples = Object.values(prods).filter(p => p.formato === 'S'), porId = Object.fromEntries(simples.map(p => [String(p.id), K(p.codigo)]));
+  const ids = Object.keys(porId);
+  for (let i = 0; i < ids.length; i += 50) {
+    st.fase = `estoque no Bling: ${Math.min(i + 50, ids.length)} de ${ids.length}`;
+    const q = new URLSearchParams(); ids.slice(i, i + 50).forEach(id => q.append('idsProdutos[]', id));
+    const d = await blingGet(c, '/estoques/saldos?' + q.toString());
+    for (const s of d.data || []) {
+      const k = porId[String(s.produto?.id)]; if (!k) continue;
+      let geral = 0, full = 0;
+      for (const x of s.depositos || []) { const v = +x.saldoFisico || 0; if (ehFull.has(String(x.id))) full += v; else if (!ign.has(String(x.id))) geral += v; }
+      prods[k].geral = geral; prods[k].full = full;
+    }
+  }
+  return prods;
+}
+
+/** Pedidos de compra em aberto no Bling dos últimos N dias: { CODIGO: { q, pedidos: [numero] } } */
+async function aReceberBling(idx, dias, st) {
+  const c = require('./bling').client(idx), out = {}, lim = ymd(new Date(hojeSP().getTime() - dias * 864e5)), abertos = [];
+  st.fase = 'pedidos de compra em aberto';
+  for (let pagina = 1; pagina <= 30; pagina++) {
+    const d = await blingGet(c, '/pedidos/compras', { limite: 100, pagina, valorSituacao: 0 });
+    for (const p of d.data || []) if ((p.data || '') >= lim) abertos.push(p);
+    if ((d.data || []).length < 100) break;
+  }
+  for (const p of abertos) {
+    try {
+      const d = (await blingGet(c, '/pedidos/compras/' + p.id)).data || {};
+      for (const it of d.itens || []) {
+        const k = K(it.produto?.codigo || it.codigo); if (!k) continue;
+        const o = out[k] ||= { q: 0, pedidos: [] }; o.q += +it.quantidade || 0; if (!o.pedidos.includes(p.numero)) o.pedidos.push(p.numero);
+      }
+    } catch (e) {}
+  }
+  return { porSku: out, pedidos: abertos.map(p => ({ numero: p.numero, data: p.data, total: p.total, fornecedor: p.fornecedor?.id })) };
+}
+
+/** Estoque Tiny (Lufe): { CODIGO: { id, nome, geral } } — pula os kits (estoque virtual) */
+async function estoqueTiny(st, kits) {
+  const tiny = require('./tiny'), prods = {};
+  st.fase = 'estoque no Tiny: produtos';
+  for (let pagina = 1, total = 1; pagina <= total && pagina <= 60; pagina++) {
+    const ret = await tiny.chamar('produtos.pesquisa.php', { pesquisa: '', pagina });
+    if (ret.vazio) break; total = parseInt(ret.numero_paginas || 1);
+    for (const x of ret.produtos || []) { const p = x.produto; if (p?.codigo && p.situacao !== 'I') prods[K(p.codigo)] = { id: p.id, nome: p.nome, codigo: p.codigo, gtin: p.gtin, variacao: p.tipoVariacao }; }
+    await delay(1100);
+  }
+  const L = Object.entries(prods).filter(([k, p]) => !kits[k] && p.variacao !== 'P');
+  let n = 0;
+  for (const [k, p] of L) {
+    st.fase = `estoque no Tiny: ${++n} de ${L.length}`;
+    try { const r = await tiny.chamar('produto.obter.estoque.php', { id: p.id }); p.geral = +(r.produto?.saldo ?? 0) || 0; p.reservado = +(r.produto?.saldoReservado ?? 0) || 0; }
+    catch (e) {}
+    await delay(1100);
+  }
+  return prods;
+}
+
+async function rodar(idx, { ini, fim, diasPedido = 60 } = {}) {
+  if (ST[idx]?.rodando) return;
+  const st = ST[idx] = { rodando: true, fase: 'iniciando', erro: null, inicio: new Date().toISOString() };
+  try {
+    const E = EMPS[idx], cm = require('./custos_ml'), FO = require('./fornecedores');
+    if (!ini || !fim) { fim = ymd(new Date(hojeSP().getTime() - 864e5)); ini = ymd(new Date(hojeSP().getTime() - 90 * 864e5)); }
+    // 1) vendas do período base (apuração: todos os canais, com ADS e devoluções)
+    st.fase = 'vendas do período';
+    const res = await require('./apuracao_mkt').resultado({ emp: E.key, ini, fim });
+    if ((res.pendentes || []).length) throw new Error('vendas do período ainda não baixadas na Apuração (' + ini + ' a ' + fim + ') — baixe o período na tela Apuração ou escolha outro');
+    const kits = cm.kits(idx), erp = await cm.custosErp(idx).catch(() => ({}));
+    const it = {};   // CODIGO unitário → dados
+    const novo = (k, nome) => it[k] ||= { sku: k, nome: nome || '', q: 0, rec: 0, luc: 0, ped: 0, diasV: {}, canais: {}, comoKit: 0, ultVenda: null, primVenda: null };
+    let semCusto = 0;
+    for (const l of res.linhas || []) {
+      if (l.pedido === 'ADS' || !(l.qtd > 0)) continue;
+      const fr = l.receita > 0 ? Math.max(0, 1 - (l.devolucao || 0) / l.receita) : 1, qv = l.qtd * fr;   // unidades que ficaram vendidas
+      if (qv <= 0.0001) continue;
+      const rec = (l.receita || 0) - (l.devolucao || 0), luc = l.lucro || 0, S = K(l.sku), comp = kits[S];
+      // kit: reparte entre os componentes pelo custo (sem custo, pela quantidade)
+      const partes = Array.isArray(comp) && comp.length ? comp.map(c => ({ k: K(c.codigo), q: c.qtd, c: cm.custoComFonte(idx, c.codigo, erp)?.v })) : [{ k: S, q: 1, c: null }];
+      const pesoTot = partes.reduce((a, p) => a + (p.c != null ? p.c * p.q : 0), 0), qTot = partes.reduce((a, p) => a + p.q, 0);
+      for (const p of partes) {
+        const peso = pesoTot > 0 ? (p.c || 0) * p.q / pesoTot : p.q / qTot, x = novo(p.k, partes.length === 1 && !comp ? l.descricao : '');
+        x.q += qv * p.q; x.rec += rec * peso; x.luc += luc * peso; x.ped++;
+        if (comp) x.comoKit += qv * p.q;
+        x.canais[l.canal] = (x.canais[l.canal] || 0) + qv * p.q; x.diasV[l.data] = 1;
+        if (!x.ultVenda || l.data > x.ultVenda) x.ultVenda = l.data; if (!x.primVenda || l.data < x.primVenda) x.primVenda = l.data;
+      }
+      if (l.custoUn == null) semCusto++;
+    }
+    // 2) estoque
+    let est = {}, receber = { porSku: {}, pedidos: [] };
+    if (E.erp === 'bling') { est = await estoqueBling(idx, st); try { receber = await aReceberBling(idx, diasPedido, st); } catch (e) { console.warn('[compras] a receber', e.message); } }
+    else est = await estoqueTiny(st, kits);
+    // 3) Full real do ML (último "Envio para o Full"), kits abertos nos componentes
+    const fullML = {}; let fullEm = null;
+    const FP = ler(path.join(DIR, 'full_plano.json'), null), FC = FP?.contas?.find(c => c.idx === idx);
+    if (FC) {
+      fullEm = FP.em;
+      for (const r of FC.reposicao || []) {
+        const S = K(r.sku), comp = kits[S], n = (r.full || 0) + (r.transf || 0);
+        for (const c of Array.isArray(comp) && comp.length ? comp : [{ codigo: S, qtd: 1 }]) fullML[K(c.codigo)] = (fullML[K(c.codigo)] || 0) + n * c.qtd;
+      }
+    }
+    // 4) junta: tudo que vendeu + tudo que tem estoque
+    st.fase = 'montando';
+    const chaves = new Set([...Object.keys(it), ...Object.entries(est).filter(([, p]) => (p.geral || 0) + (p.full || 0) > 0).map(([k]) => k), ...Object.keys(receber.porSku)]);
+    const itens = [];
+    for (const k of chaves) {
+      if (kits[k]) continue;   // kit sem componente: o estoque e a venda já foram para os componentes
+      const v = it[k] || {}, e = est[k] || {}, cu = cm.custoComFonte(idx, k, erp);
+      itens.push({
+        sku: e.codigo || k, nome: e.nome || v.nome || '', forn: FO.fornecedor(idx, k) || 'Sem fornecedor',
+        custo: cu?.v != null ? r2(cu.v) : null, q: r2(v.q || 0), rec: r2(v.rec), luc: r2(v.luc), ped: v.ped || 0, diasVenda: Object.keys(v.diasV || {}).length,
+        comoKit: r2(v.comoKit || 0), canais: Object.fromEntries(Object.entries(v.canais || {}).map(([c, n]) => [c, r2(n)])), ultVenda: v.ultVenda || null, primVenda: v.primVenda || null,
+        geral: e.geral ?? null, fullBling: idx === 2 ? null : (e.full ?? null), fullML: k in fullML ? fullML[k] : null,
+        receber: receber.porSku[k]?.q || 0, pedidosCompra: receber.porSku[k]?.pedidos || [], semCadastro: !est[k],
+      });
+    }
+    P[idx] = { em: new Date().toISOString(), emp: E.nome, idx, base: { ini, fim, dias: diasEntre(ini, fim) }, fullEm, diasPedido, pedidosCompra: receber.pedidos, linhasSemCusto: semCusto, itens };
+    gravar(arq(idx), P[idx]);
+  } catch (e) { st.erro = (st.fase ? st.fase + ' · ' : '') + (e.response?.data?.error?.description || e.response?.data?.message || e.message); console.warn('[compras]', idx, st.erro); }
+  st.rodando = false; st.fase = null;
+}
+
+module.exports = function (app) {
+  const admin = (req, res) => { if (require('./auth').ativo() && !req.usuario?.admin) { res.status(403).json({ erro: 'só admin' }); return false; } return true; };
+  for (const i of [0, 1, 2]) P[i] = ler(arq(i), null);
+  app.get('/compras', (req, res) => res.sendFile(path.join(__dirname, 'compras.html')));
+  app.get('/compras/dados', (req, res) => { const i = +req.query.emp || 0; res.json({ ...(ST[i] || {}), plano: P[i], cfg: ler(ARQ_CFG, {})[i] || {} }); });
+  app.post('/compras/rodar', require('express').json(), (req, res) => {
+    if (!admin(req, res)) return;
+    const b = req.body || {}, i = +b.emp || 0, ok = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+    if (!EMPS[i]) return res.status(400).json({ erro: 'empresa' });
+    rodar(i, { ini: ok(b.ini) ? b.ini : null, fim: ok(b.fim) ? b.fim : null, diasPedido: +b.diasPedido || 60 }).catch(() => {});
+    res.json({ ok: true });
+  });
+  app.post('/compras/cfg', require('express').json(), (req, res) => {
+    if (!admin(req, res)) return;
+    const b = req.body || {}, i = +b.emp || 0, C = ler(ARQ_CFG, {}), f = String(b.forn || '').slice(0, 120);
+    if (!f) return res.status(400).json({ erro: 'fornecedor' });
+    const o = ((C[i] ||= {})[f] ||= {});
+    for (const k of ['lead', 'minimo', 'seg']) if (b[k] !== undefined) { if (b[k] === null || b[k] === '') delete o[k]; else o[k] = +b[k] || 0; }
+    if (b.obs !== undefined) o.obs = String(b.obs || '').slice(0, 300);
+    gravar(ARQ_CFG, C); res.json({ ok: true, cfg: C[i] });
+  });
+};
