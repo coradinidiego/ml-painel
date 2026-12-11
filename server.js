@@ -1478,6 +1478,16 @@ app.post('/tiny/produto', express.json({ limit: '2mb' }), async (req, res) => {
   try { res.json(await require('./tiny').chamar(metodo, { produto: JSON.stringify({ produtos: [{ produto: { sequencia: '1', ...req.body.produto } }] }) })); }
   catch (e) { res.status(500).json({ erro: e.message, detalhe: e.response?.data || null }); }
 });
+// Lançamento de estoque no Tiny (Lufe), só admin. body: { idProduto, tipo: 'B'|'E'|'S', quantidade, observacoes, deposito? }
+app.post('/tiny/estoque', express.json(), async (req, res) => {
+  if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
+  const { idProduto, tipo, quantidade, observacoes, deposito } = req.body || {};
+  if (!idProduto || !/^[BES]$/.test(String(tipo)) || !(+quantidade >= 0)) return res.status(400).json({ erro: 'informe idProduto, tipo B|E|S e quantidade' });
+  const est = { idProduto: String(idProduto), tipo, quantidade: String(+quantidade), observacoes: observacoes || 'Ajuste pelo painel (Claude)' };
+  if (deposito) est.deposito = deposito;
+  try { res.json(await require('./tiny').chamar('produto.atualizar.estoque.php', { estoque: JSON.stringify({ estoque: est }) })); }
+  catch (e) { res.status(500).json({ erro: e.message, detalhe: e.response?.data || null }); }
+});
 // Fotos montadas no painel (capas de kit): o Tiny/ML baixam pela URL pública /fotos/<nome>
 const DIR_FOTOS = require('path').join(require('./dados'), 'fotos');
 app.get('/tiny/anexo', async (req, res) => {   // proxy das imagens do Tiny (S3) para montar no navegador
