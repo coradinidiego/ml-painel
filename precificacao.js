@@ -310,8 +310,9 @@ async function recalcKits(idx, lista, quem) {
     return ok.length;
   } catch (e) { console.warn('[precificacao] kits', e.message); return 0; }
 }
-/** Custo alterado no painel também vai para o Mercado Turbo (nunca derruba a gravação do painel/ERP) */
+/** Mercado Turbo: desligado em 11/12/2026 — não envia mais nada (mantido só para religar se precisar) */
 async function turboSinc(idx, lista) {
+  return null;   // Mercado Turbo desligado em 11/12/2026 (Diego parou de usar): o custo fica só no painel e no ERP
   try { return await require('./turbo').sincCusto(idx, lista.map(x => ({ sku: x.sku, custo: num(x.custo) }))); }
   catch (e) { console.warn('[precificacao] turbo', e.message); return { erro: e.message }; }
 }
