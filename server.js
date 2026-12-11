@@ -2238,7 +2238,7 @@ app.post('/ml/up-estoque/:idx', express.json(), async (req, res) => {
   } catch (e) { res.status(e.response?.status || 500).json({ erro: e.message, body: e.response?.data }); }
 });
 require('./full')(app, { ml }); // envio para o Full: reposição, novos e parados
-require('./compras')(app); // Compras: necessidade de compra por fornecedor
+require('./compras')(app, { ml }); // Compras: necessidade de compra por fornecedor
 require('./apuracao_mkt').setFontes({ ml }); // apuração: ML direto da API
 require('./relatorio_diario')(app); // relatório diário (PDF no Telegram às 06:00)
 require('./full_agenda')(app);       // reserva da Coleta do Full pelo Telegram (extensão Monitor Full)
