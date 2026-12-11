@@ -21,6 +21,10 @@ const CFG = { precoMenos: 0.01, qtd: 5, estoqueMin: 15, maxItens: 20, janelaH: 4
 const PROIBIDO = /^\s*(mamadeira|chupeta|bico)\b/i;   // não podem ter promoção (garantia extra além da regra do desconto)
 const delay = ms => new Promise(r => setTimeout(r, ms));
 const TZ = 'America/Sao_Paulo';
+// Shopee com limite de requisições: repete a chamada até conseguir (regra do Diego para "Too Many Requests")
+const comRetry = f => async (...a) => { for (let t = 0; ; t++) { try { return await f(...a); } catch (e) { if (t >= 9 || !/rate_limit|too many/i.test(e.message)) throw e; await delay(5000 * (t + 1)); } } };
+const lojaR = k => { const sp = shopee.loja(k); return { ...sp, getTokens: sp.getTokens, shopeeGet: comRetry(sp.shopeeGet), shopeePost: comRetry(sp.shopeePost) }; };
+
 const diaIso = ts => new Date(ts * 1000).toLocaleDateString('sv-SE', { timeZone: TZ });
 
 let ST = (() => { try { return JSON.parse(fs.readFileSync(ARQ)); } catch (e) { return {}; } })();
@@ -50,7 +54,7 @@ const estoqueVendedor = si => (si?.seller_stock || []).reduce((s, x) => s + (+x.
 
 /** Monta a lista de itens/variações para uma relâmpago que vai de `ini` a `fim` (segundos). */
 async function montar(k, ini, fim) {
-  const sp = shopee.loja(k), st = estado(k);
+  const sp = lojaR(k), st = estado(k);
   const itens = (await todosItens(sp)).filter(i => !PROIBIDO.test(i.item_name || ''));
   // preço da promoção de desconto que estará valendo durante a relâmpago
   const desc = {};   // item_id -> { model_id|0 -> preço }
@@ -93,7 +97,7 @@ async function montar(k, ini, fim) {
 
 /** Horários das próximas `janelaH` horas e as relâmpagos já existentes (programadas/em andamento). */
 async function horarios(k) {
-  const sp = shopee.loja(k), agora = Math.floor(Date.now() / 1000);
+  const sp = lojaR(k), agora = Math.floor(Date.now() / 1000);
   const slots = (await sp.shopeeGet('/api/v2/shop_flash_sale/get_time_slot_id', { start_time: agora + 60, end_time: agora + CFG.janelaH * 3600 })).response || [];
   const ocupados = new Set();
   for (const type of [1, 2]) {   // 1 = programada, 2 = em andamento
@@ -104,7 +108,7 @@ async function horarios(k) {
 }
 
 async function criarNoHorario(k, slot) {
-  const sp = shopee.loja(k), st = estado(k);
+  const sp = lojaR(k), st = estado(k);
   const plano = await montar(k, slot.start_time, slot.end_time);
   const reg = { em: new Date().toISOString(), horario: dataSP(slot.start_time), timeslot_id: slot.timeslot_id, candidatos: plano.candidatos, itens: plano.itens.length };
   if (!plano.itens.length) { reg.erro = 'nenhum item atende às regras'; st.historico.unshift(reg); return reg; }
@@ -150,7 +154,7 @@ async function criarNoHorario(k, slot) {
 
 /** Cria as relâmpagos que faltam nos próximos horários. `forcar` ignora o liga/desliga (botão "rodar agora"). */
 async function ciclo(k, { forcar = false } = {}) {
-  const st = estado(k), sp = shopee.loja(k);
+  const st = estado(k), sp = lojaR(k);
   if ((!st.ativo && !forcar) || !sp.getTokens().access_token) return [];
   const feitos = [];
   const agora = new Date(), hm = agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: TZ });
@@ -202,7 +206,7 @@ async function margemFn(k) {
 }
 /** Relâmpagos programadas e em andamento da loja, com itens e margem. */
 async function listarComMargem(k) {
-  const sp = shopee.loja(k), out = [];
+  const sp = lojaR(k), out = [];
   const mg = await margemFn(k);
   for (const type of [2, 1]) {
     const d = await sp.shopeeGet('/api/v2/shop_flash_sale/get_shop_flash_sale_list', { type, offset: 0, limit: 20 });
@@ -310,7 +314,7 @@ function rotas(app) {
     if (!admin(req)) return res.status(403).json({ erro: 'só admin' });
     const k = lojaDe(req), id = Number(req.query.id);
     try {
-      const sp = shopee.loja(k), f = (await sp.shopeeGet('/api/v2/shop_flash_sale/get_shop_flash_sale', { flash_sale_id: id })).response;
+      const sp = lojaR(k), f = (await sp.shopeeGet('/api/v2/shop_flash_sale/get_shop_flash_sale', { flash_sale_id: id })).response;
       const r = await sp.shopeePost('/api/v2/shop_flash_sale/delete_shop_flash_sale', { flash_sale_id: id });
       const st = estado(k); if (f?.start_time) for (const [it, ts] of Object.entries(st.usados)) if (ts === f.start_time) delete st.usados[it];
       st.historico.unshift({ em: new Date().toISOString(), horario: f?.start_time ? dataSP(f.start_time) : '', flash_sale_id: id, excluida: true }); salvar();
