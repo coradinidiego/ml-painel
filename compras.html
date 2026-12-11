@@ -94,7 +94,7 @@ function renderForn(L){
 function prazoTd(f){const h=D.plano?.prazos?.[f];if(!h)return '<td><small>—</small></td>';
   return '<td title="'+h.n+' pedido(s) atendido(s) · mín '+h.min+' / máx '+h.max+' dias · faturamento (pedido → emissão) '+(h.fat??'—')+' dias'+(h.atendido!=null?' · itens atendidos '+Math.round(h.atendido*100)+'%':'')+'">'+n0(h.mediana)+' d <small>('+h.n+')</small></td>';}
 function abertos(f){return (D.plano?.pedidosCompra||[]).filter(p=>p.forn===f);}
-function sitPed(p){const lead=leadF(p.forn),prev=p.prevista;if(p.dias>90)return ['antigo','Antigo (+90 dias)','s-parado'];
+function sitPed(p){const lead=leadF(p.forn),prev=p.prevista;if(p.itens.length&&p.itens.every(i=>i.recebido))return ['receb','Tudo recebido: fechar no Bling','s-ok'];if(p.dias>90)return ['antigo','Antigo (+90 dias)','s-parado'];
   if(prev&&new Date(prev)<new Date(Date.now()-3*3600e3-864e5))return ['atrasado','Atrasado (previsão '+dt(prev)+')','s-ruptura'];
   if(!prev&&p.dias>lead)return ['atrasado','Atrasado (prazo '+lead+' d)','s-ruptura'];return ['ok','No prazo','s-ok'];}
 function abertoTd(f){const A=abertos(f);if(!A.length)return '<td>—</td>';const at=A.filter(p=>sitPed(p)[0]==='atrasado').length;
