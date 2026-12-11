@@ -67,25 +67,91 @@ async function estoqueBling(idx, st) {
   return prods;
 }
 
-/** Pedidos de compra em aberto no Bling dos últimos N dias: { CODIGO: { q, pedidos: [numero] } } */
-async function aReceberBling(idx, dias, st) {
-  const c = require('./bling').client(idx), out = {}, lim = ymd(new Date(hojeSP().getTime() - dias * 864e5)), abertos = [];
-  st.fase = 'pedidos de compra em aberto';
-  for (let pagina = 1; pagina <= 30; pagina++) {
-    const d = await blingGet(c, '/pedidos/compras', { limite: 100, pagina, valorSituacao: 0 });
-    for (const p of d.data || []) if ((p.data || '') >= lim) abertos.push(p);
+/** Nome do fornecedor do pedido de compra: mesmo nome usado no cadastro dos produtos (fantasia ou razão social) */
+async function nomesContatos(idx, ids, c) {
+  const F = ler(path.join(DIR, `fornecedores_${idx}.json`), {}), C = ler(path.join(DIR, `compras_contatos_${idx}.json`), {}), out = {};
+  for (const id of ids) {
+    const k = String(id); if (!k || k === '0') continue;
+    out[k] = F.nomes?.[k] || C[k];
+    if (!out[k]) { try { const d = (await blingGet(c, '/contatos/' + k)).data || {}; out[k] = C[k] = (d.fantasia || d.nome || '').trim() || ('Fornecedor ' + k); } catch (e) { out[k] = 'Fornecedor ' + k; } }
+  }
+  gravar(path.join(DIR, `compras_contatos_${idx}.json`), C);
+  return out;
+}
+
+/**
+ * Pedidos de compra do Bling:
+ *  - em aberto (todos): itens, dias em aberto; os dos últimos N dias entram como "a receber"
+ *  - atendidos do último ano: prazo real = data do pedido → data de entrada da nota no estoque (dataOperacao da NF de entrada)
+ *    (e → emissão da nota, que é quando o fornecedor faturou). Detalhes ficam em cache (pedido atendido não muda).
+ */
+async function comprasBling(idx, dias, st) {
+  const c = require('./bling').client(idx), lim = ymd(new Date(hojeSP().getTime() - dias * 864e5)), lim1a = ymd(new Date(hojeSP().getTime() - 365 * 864e5));
+  const HC = ler(path.join(DIR, `compras_hist_${idx}.json`), { ped: {}, nf: {} });
+  const det = async p => {
+    if (HC.ped[p.id] && p.situacao?.valor === 1) return HC.ped[p.id];
+    const d = (await blingGet(c, '/pedidos/compras/' + p.id)).data || {};
+    const o = { id: p.id, numero: p.numero, data: p.data, prevista: d.dataPrevista && !/^0000/.test(d.dataPrevista) ? d.dataPrevista : null, forn: String(p.fornecedor?.id || d.fornecedor?.id || ''), total: +p.total || 0, sit: p.situacao?.valor,
+      itens: (d.itens || []).map(i => ({ sku: K(i.produto?.codigo || i.codigo), nome: i.descricao || '', q: +i.quantidade || 0, v: +i.valor || 0, nf: i.notaFiscal?.id ? String(i.notaFiscal.id) : null, qnf: +i.notaFiscal?.quantidade || 0 })) };
+    if (p.situacao?.valor === 1) HC.ped[p.id] = o;
+    return o;
+  };
+  // em aberto (0) e em andamento (3)
+  const abertos = [];
+  for (const sit of [0, 3]) for (let pagina = 1; pagina <= 30; pagina++) {
+    st.fase = 'pedidos de compra em aberto';
+    const d = await blingGet(c, '/pedidos/compras', { limite: 100, pagina, valorSituacao: sit });
+    abertos.push(...(d.data || [])); if ((d.data || []).length < 100) break;
+  }
+  const AB = [];
+  for (const p of abertos) { try { AB.push(await det(p)); } catch (e) {} }
+  // atendidos do último ano (a lista vem do mais antigo para o mais novo: percorre tudo e filtra pela data)
+  const atend = [];
+  for (let pagina = 1; pagina <= 60; pagina++) {
+    st.fase = 'histórico de pedidos de compra: página ' + pagina;
+    const d = await blingGet(c, '/pedidos/compras', { limite: 100, pagina, valorSituacao: 1 });
+    for (const p of d.data || []) if ((p.data || '') >= lim1a) atend.push(p);
     if ((d.data || []).length < 100) break;
   }
-  for (const p of abertos) {
-    try {
-      const d = (await blingGet(c, '/pedidos/compras/' + p.id)).data || {};
-      for (const it of d.itens || []) {
-        const k = K(it.produto?.codigo || it.codigo); if (!k) continue;
-        const o = out[k] ||= { q: 0, pedidos: [] }; o.q += +it.quantidade || 0; if (!o.pedidos.includes(p.numero)) o.pedidos.push(p.numero);
-      }
-    } catch (e) {}
+  const AT = []; let n = 0;
+  for (const p of atend) { st.fase = `histórico de pedidos de compra: ${++n} de ${atend.length}`; try { AT.push(await det(p)); } catch (e) {} }
+  // notas de entrada ligadas aos pedidos (data de emissão e data de entrada no estoque)
+  const nfs = [...new Set([...AT, ...AB].flatMap(p => p.itens.map(i => i.nf)).filter(Boolean))].filter(id => !HC.nf[id]);
+  n = 0;
+  for (const id of nfs) {
+    st.fase = `notas de entrada: ${++n} de ${nfs.length}`;
+    try { const d = (await blingGet(c, '/nfe/' + id)).data || {}; HC.nf[id] = { numero: d.numero, emissao: (d.dataEmissao || '').slice(0, 10) || null, entrada: /^0000/.test(d.dataOperacao || '') ? null : (d.dataOperacao || '').slice(0, 10) || null }; } catch (e) {}
   }
-  return { porSku: out, pedidos: abertos.map(p => ({ numero: p.numero, data: p.data, total: p.total, fornecedor: p.fornecedor?.id })) };
+  gravar(path.join(DIR, `compras_hist_${idx}.json`), HC);
+  const nomes = await nomesContatos(idx, [...new Set([...AT, ...AB].map(p => p.forn))], c);
+  const hoje = ymd(hojeSP());
+  // a receber (itens ainda sem nota) dos pedidos em aberto recentes
+  const porSku = {};
+  for (const p of AB) {
+    if ((p.data || '') < lim) continue;
+    for (const i of p.itens) { if (!i.sku || i.nf) continue; const o = porSku[i.sku] ||= { q: 0, pedidos: [] }; o.q += i.q; if (!o.pedidos.includes(p.numero)) o.pedidos.push(p.numero); }
+  }
+  const pedidos = AB.map(p => ({ numero: p.numero, data: p.data, prevista: p.prevista, forn: nomes[p.forn] || 'Sem fornecedor', total: p.total, dias: diasEntre(p.data, hoje) - 1, sit: p.sit, recente: (p.data || '') >= lim,
+    itens: p.itens.map(i => ({ sku: i.sku, nome: i.nome, q: i.q, v: i.v, recebido: !!i.nf })) })).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
+  // prazo real por pedido atendido: pedido → entrada (a primeira nota que chegou; se veio em mais de uma, a última também)
+  const hist = [];
+  for (const p of AT) {
+    const nf = [...new Set(p.itens.map(i => i.nf).filter(Boolean))].map(id => HC.nf[id]).filter(Boolean);
+    const ent = nf.map(x => x.entrada || x.emissao).filter(Boolean).sort(), emi = nf.map(x => x.emissao).filter(Boolean).sort();
+    if (!ent.length) continue;
+    const qPed = p.itens.reduce((a, i) => a + i.q, 0), qOk = p.itens.filter(i => i.nf).reduce((a, i) => a + i.q, 0);
+    hist.push({ numero: p.numero, forn: nomes[p.forn] || 'Sem fornecedor', data: p.data, emissao: emi[0] || null, entrada: ent[0], entradaUlt: ent[ent.length - 1],
+      dias: Math.max(0, diasEntre(p.data, ent[0]) - 1), diasFat: emi[0] ? Math.max(0, diasEntre(p.data, emi[0]) - 1) : null, semEntrada: !nf.some(x => x.entrada), atendido: qPed ? qOk / qPed : null, total: p.total });
+  }
+  // resumo por fornecedor
+  const prazos = {};
+  for (const h of hist) (prazos[h.forn] ||= []).push(h);
+  const med = a => { const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return b.length ? (b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2) : null; };
+  for (const f of Object.keys(prazos)) {
+    const L = prazos[f].sort((a, b) => b.data.localeCompare(a.data)), d = L.map(x => x.dias), fa = L.map(x => x.diasFat).filter(x => x != null), at = L.map(x => x.atendido).filter(x => x != null);
+    prazos[f] = { n: L.length, mediana: med(d), media: r2(d.reduce((a, x) => a + x, 0) / d.length), min: Math.min(...d), max: Math.max(...d), fat: med(fa), atendido: at.length ? r2(at.reduce((a, x) => a + x, 0) / at.length) : null, ultimos: L.slice(0, 12) };
+  }
+  return { porSku, pedidos, prazos };
 }
 
 /** Estoque Tiny (Lufe): { CODIGO: { id, nome, geral } } — pula os kits (estoque virtual) */
@@ -121,8 +187,8 @@ async function rodar(idx, { ini, fim, diasPedido = 60 } = {}) {
     if ((res.pendentes || []).length) throw new Error('vendas do período ainda não baixadas na Apuração (' + ini + ' a ' + fim + ') — baixe o período na tela Apuração ou escolha outro');
     const erp = await cm.custosErp(idx).catch(() => ({}));
     // estoque primeiro: a lista de produtos do Bling diz quais códigos são kit (formato E)
-    let est = {}, receber = { porSku: {}, pedidos: [] };
-    if (E.erp === 'bling') { est = await estoqueBling(idx, st); try { receber = await aReceberBling(idx, diasPedido, st); } catch (e) { console.warn('[compras] a receber', e.message); } }
+    let est = {}, receber = { porSku: {}, pedidos: [], prazos: {} };
+    if (E.erp === 'bling') { est = await estoqueBling(idx, st); try { receber = await comprasBling(idx, diasPedido, st); } catch (e) { console.warn('[compras] pedidos de compra', e.message); } }
     const kits = { ...cm.kits(idx) };
     if (E.erp === 'bling') {
       // kit vendido que não está no mapa de composições (o mapa diário às vezes perde kits): busca a composição agora
@@ -187,7 +253,7 @@ async function rodar(idx, { ini, fim, diasPedido = 60 } = {}) {
         receber: receber.porSku[k]?.q || 0, pedidosCompra: receber.porSku[k]?.pedidos || [], semCadastro: !est[k],
       });
     }
-    P[idx] = { em: new Date().toISOString(), emp: E.nome, idx, base: { ini, fim, dias: diasEntre(ini, fim) }, fullEm, diasPedido, pedidosCompra: receber.pedidos, linhasSemCusto: semCusto, itens };
+    P[idx] = { em: new Date().toISOString(), emp: E.nome, idx, base: { ini, fim, dias: diasEntre(ini, fim) }, fullEm, diasPedido, pedidosCompra: receber.pedidos, prazos: receber.prazos || {}, linhasSemCusto: semCusto, itens };
     gravar(arq(idx), P[idx]);
   } catch (e) { st.erro = (st.fase ? st.fase + ' · ' : '') + (e.response?.data?.error?.description || e.response?.data?.message || e.message); console.warn('[compras]', idx, st.erro); }
   st.rodando = false; st.fase = null;

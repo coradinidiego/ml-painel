@@ -43,8 +43,10 @@ async function rodar(){const p=periodo();if(!p.ini||!p.fim){alert('Escolha o per
   if(r.erro){alert(r.erro);return;}setTimeout(carregar,1500);}
 async function salvarCfg(forn,k,v){const r=await fetch('/compras/cfg',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({emp:+$('emp').value,forn,[k]:v===''?null:+v})}).then(r=>r.json()).catch(e=>({erro:e.message}));
   if(r.erro){alert(r.erro);return;}D.cfg=r.cfg;render();}
+// prazo do fornecedor: o que foi digitado; sem isso, a mediana real dos pedidos atendidos (pedido → entrada da nota); sem histórico, o padrão
+function leadF(f){const c=(D.cfg||{})[f]||{},h=D.plano?.prazos?.[f];return c.lead??(h&&h.n>=2?Math.ceil(h.mediana):PAR.lead);}
 function calc(x){
-  const P=D.plano,cf=(D.cfg||{})[x.forn]||{},dias=P.base.dias,dia=x.q/dias*(1+PAR.cresc/100),lead=cf.lead??PAR.lead,seg=cf.seg??PAR.seg;
+  const P=D.plano,cf=(D.cfg||{})[x.forn]||{},dias=P.base.dias,dia=x.q/dias*(1+PAR.cresc/100),lead=leadF(x.forn),seg=cf.seg??PAR.seg;
   const full=PAR.full?(x.fullML??x.fullBling??0):0,est=(x.geral||0)+full+(PAR.rec?(x.receber||0):0);
   const cross=cf.cross??/JOTAVEL/i.test(x.forn),estCap=cross?full:est;   // cross docking (ex.: Jotavel): o Geral é do fornecedor, não é capital parado
   const pp=dia*(lead+seg),alvo=dia*(PAR.hor+lead+seg),mg=x.rec>0?x.luc/x.rec:null,lun=x.q>0?x.luc/x.q:null,cob=dia>0?est/dia:null;
@@ -69,25 +71,51 @@ function render(){
   if(!P){$('topo').innerHTML=h+'<div class="aviso">Nenhum levantamento ainda para esta empresa. Escolha o período base e clique em <b>Atualizar levantamento</b>.</div>';$('corpo').style.display='none';met();return;}
   const L=linhas(),soma=(A,k)=>A.reduce((a,x)=>a+(x[k]||0),0),comp=L.filter(x=>x.sug>0);
   h+='<div style="font-size:12px;color:#666;margin-top:8px">Levantamento de '+new Date(P.em).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})+' · vendas de <b>'+dt(P.base.ini)+'</b> a <b>'+dt(P.base.fim)+'</b> ('+P.base.dias+' dias, todos os canais) · '+(P.fullEm?'Full do ML de '+new Date(P.fullEm).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):D.plano.idx===2?'Lufe sem Full':'Full = depósito Full do Bling (o "Envio para o Full" mais recente tem mais de 2 dias)')+(P.pedidosCompra?.length?' · '+P.pedidosCompra.length+' pedido(s) de compra em aberto nos últimos '+P.diasPedido+' dias':'')+'</div>';
-  const card=(t,v,f,c)=>'<div class="card'+(f?' cl':'')+'"'+(f?' onclick="FIL=\''+f+'\';VIS=\'itens\';FORN=null;render()"':'')+'>'+t+'<b style="color:'+(c||'#1a1a2e')+'">'+v+'</b></div>';
+  const card=(t,v,f,c)=>'<div class="card'+(f?' cl':'')+'"'+(f?(f==='@ped'?' onclick="VIS=\'ped\';render()"':' onclick="FIL=\''+f+'\';VIS=\'itens\';FORN=null;render()"'):'')+'>'+t+'<b style="color:'+(c||'#1a1a2e')+'">'+v+'</b></div>';
   const par=L.filter(x=>x.sit==='parado'||x.sit==='excesso');
-  h+='<div class="cards">'+card('Itens para comprar',comp.length,'comprar')+card('Valor da compra sugerida',brl(soma(comp,'valor')))+card('Lucro previsto da compra',brl(soma(comp,'prev')),null,'#2e7d32')+card('Ruptura (vendendo e zerado)',L.filter(x=>x.sit==='ruptura').length,'ruptura','#c62828')+card('Comprar já (abaixo do ponto de pedido)',L.filter(x=>x.sit==='ja').length,'ja','#ef6c00')+card('Vendidos com margem baixa / negativa',L.filter(x=>x.q>0&&x.mgBaixa).length+' / '+L.filter(x=>x.q>0&&x.mg<0).length,'margem','#6a1b9a')+card('Parado ou excesso (a custo)',brl(par.reduce((a,x)=>a+(x.custo||0)*Math.max(0,x.estCap),0)),'parado','#e65100')+'</div>';
+  h+='<div class="cards">'+card('Itens para comprar',comp.length,'comprar')+card('Valor da compra sugerida',brl(soma(comp,'valor')))+card('Lucro previsto da compra',brl(soma(comp,'prev')),null,'#2e7d32')+card('Ruptura (vendendo e zerado)',L.filter(x=>x.sit==='ruptura').length,'ruptura','#c62828')+card('Comprar já (abaixo do ponto de pedido)',L.filter(x=>x.sit==='ja').length,'ja','#ef6c00')+card('Vendidos com margem baixa / negativa',L.filter(x=>x.q>0&&x.mgBaixa).length+' / '+L.filter(x=>x.q>0&&x.mg<0).length,'margem','#6a1b9a')+card('Pedidos de compra em aberto',(P.pedidosCompra||[]).length+(()=>{const a=(P.pedidosCompra||[]).filter(p=>sitPed(p)[0]==='atrasado').length;return a?' · '+a+' atrasado(s)':''})(),'@ped','#1565c0')+card('Parado ou excesso (a custo)',brl(par.reduce((a,x)=>a+(x.custo||0)*Math.max(0,x.estCap),0)),'parado','#e65100')+'</div>';
   $('topo').innerHTML=h;$('corpo').style.display='block';
-  if(VIS==='forn')renderForn(L);else renderItens(L);met();
+  if(VIS==='forn')renderForn(L);else if(VIS==='ped')renderPed();else renderItens(L);met();
 }
 function renderForn(L){
   const G={};for(const x of L){const g=G[x.forn]||={forn:x.forn,n:0,un:0,valor:0,prev:0,rec:0,luc:0,rup:0,ja:0,mgb:0,est:0,parado:0};
     g.rec+=x.rec;g.luc+=x.luc;g.est+=(x.custo||0)*Math.max(0,x.estCap);g.cross=x.cross;if(x.sug>0){g.n++;g.un+=x.sug;g.valor+=x.valor||0;g.prev+=x.prev||0;}if(x.sit==='ruptura')g.rup++;if(x.sit==='ja')g.ja++;if(x.q>0&&x.mgBaixa)g.mgb++;if(x.sit==='parado'||x.sit==='excesso')g.parado+=(x.custo||0)*Math.max(0,x.estCap);}
   let F=Object.values(G).sort((a,b)=>(b.rup+b.ja)-(a.rup+a.ja)||b.valor-a.valor);if(Q)F=F.filter(g=>g.forn.toLowerCase().includes(Q));
   const cf=f=>(D.cfg||{})[f]||{};
-  let h='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Por fornecedor</b><span style="flex:1"></span><input placeholder="Buscar fornecedor" value="'+esc(Q)+'" oninput="Q=this.value.toLowerCase();render()"><button class="aba" onclick="VIS=\'itens\';FORN=null;FIL=\'todos\';render()">Ver todos os itens</button></div>';
-  h+='<table style="margin-top:8px"><tr><th class="l">Fornecedor</th><th>Prazo (dias)</th><th>Pedido mín.</th><th>Itens a comprar</th><th>Unidades</th><th>Valor da compra</th><th>Lucro previsto</th><th>Margem no período</th><th>Ruptura / já</th><th>Margem baixa</th><th>Estoque a custo</th><th>Parado/excesso</th></tr>';
+  let h='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Por fornecedor</b><span style="flex:1"></span><input placeholder="Buscar fornecedor" value="'+esc(Q)+'" oninput="Q=this.value.toLowerCase();render()"><button class="aba" onclick="VIS=\'ped\';FORN=null;render()">📦 Pedidos de compra e prazos</button><button class="aba" onclick="VIS=\'itens\';FORN=null;FIL=\'todos\';render()">Ver todos os itens</button></div>';
+  h+='<table style="margin-top:8px"><tr><th class="l">Fornecedor</th><th title="Prazo usado na conta. Vazio = mediana real do histórico (ou o padrão)">Prazo (dias)</th><th title="Pedido → entrada da nota no estoque, pedidos atendidos no último ano">Prazo real</th><th>Pedido mín.</th><th title="Pedidos de compra em aberto no Bling">Em aberto</th><th>Itens a comprar</th><th>Unidades</th><th>Valor da compra</th><th>Lucro previsto</th><th>Margem no período</th><th>Ruptura / já</th><th>Margem baixa</th><th>Estoque a custo</th><th>Parado/excesso</th></tr>';
   for(const g of F){const c=cf(g.forn),f=esc(g.forn).replace(/'/g,'&#39;'),abaixo=c.minimo&&g.valor>0&&g.valor<c.minimo;
     h+='<tr class="forn" onclick="if(event.target.tagName!==\'INPUT\'){FORN=this.dataset.f;VIS=\'itens\';FIL=\'todos\';render()}" data-f="'+esc(g.forn)+'"><td class="l"><b>'+esc(g.forn)+'</b>'+(g.cross?' <small title="Estoque do depósito Geral é do fornecedor (cross docking): não conta como capital parado">cross docking</small>':'')+'</td>'+
-    '<td><input class="ed" type="number" placeholder="'+PAR.lead+'" value="'+(c.lead??'')+'" onchange="salvarCfg(this.closest(\'tr\').dataset.f,\'lead\',this.value)"></td>'+
-    '<td><input class="ed" style="width:70px" type="number" placeholder="R$" value="'+(c.minimo??'')+'" onchange="salvarCfg(this.closest(\'tr\').dataset.f,\'minimo\',this.value)"></td>'+
+    '<td><input class="ed" type="number" placeholder="'+leadF(g.forn)+'" value="'+(c.lead??'')+'" onchange="salvarCfg(this.closest(\'tr\').dataset.f,\'lead\',this.value)"></td>'+prazoTd(g.forn)+
+    '<td><input class="ed" style="width:70px" type="number" placeholder="R$" value="'+(c.minimo??'')+'" onchange="salvarCfg(this.closest(\'tr\').dataset.f,\'minimo\',this.value)"></td>'+abertoTd(g.forn)+
     '<td>'+(g.n||'—')+'</td><td>'+(g.un?n0(g.un):'—')+'</td><td'+(abaixo?' style="color:#c62828" title="Abaixo do pedido mínimo do fornecedor"':'')+'>'+(g.valor?brl(g.valor)+(abaixo?' ⚠️':''):'—')+'</td><td style="color:#2e7d32">'+(g.prev?brl(g.prev):'—')+'</td><td>'+pc(g.rec>0?g.luc/g.rec:null)+'</td><td>'+(g.rup||g.ja?'<b style="color:#c62828">'+g.rup+'</b> / <b style="color:#ef6c00">'+g.ja+'</b>':'—')+'</td><td>'+(g.mgb||'—')+'</td><td>'+brl(g.est)+'</td><td>'+(g.parado?brl(g.parado):'—')+'</td></tr>';}
   h+='</table>';$('corpo').innerHTML=h;}
+
+function prazoTd(f){const h=D.plano?.prazos?.[f];if(!h)return '<td><small>—</small></td>';
+  return '<td title="'+h.n+' pedido(s) atendido(s) · mín '+h.min+' / máx '+h.max+' dias · faturamento (pedido → emissão) '+(h.fat??'—')+' dias'+(h.atendido!=null?' · itens atendidos '+Math.round(h.atendido*100)+'%':'')+'">'+n0(h.mediana)+' d <small>('+h.n+')</small></td>';}
+function abertos(f){return (D.plano?.pedidosCompra||[]).filter(p=>p.forn===f);}
+function sitPed(p){const lead=leadF(p.forn),prev=p.prevista;if(p.dias>90)return ['antigo','Antigo (+90 dias)','s-parado'];
+  if(prev&&new Date(prev)<new Date(Date.now()-3*3600e3-864e5))return ['atrasado','Atrasado (previsão '+dt(prev)+')','s-ruptura'];
+  if(!prev&&p.dias>lead)return ['atrasado','Atrasado (prazo '+lead+' d)','s-ruptura'];return ['ok','No prazo','s-ok'];}
+function abertoTd(f){const A=abertos(f);if(!A.length)return '<td>—</td>';const at=A.filter(p=>sitPed(p)[0]==='atrasado').length;
+  return '<td>'+A.length+' · '+brl(A.reduce((a,p)=>a+p.total,0))+(at?' <b style="color:#c62828">('+at+' atrasado'+(at>1?'s':'')+')</b>':'')+'</td>';}
+let PEDQ='';
+function renderPed(){const P=D.plano,A=(P.pedidosCompra||[]).filter(p=>!PEDQ||p.forn===PEDQ).slice().sort((a,b)=>b.dias-a.dias);
+  if(D.plano.idx===2){$('corpo').innerHTML='<button class="aba" onclick="VIS=\'forn\';render()">← Fornecedores</button> <div class="aviso">Pedidos de compra e prazos por enquanto só para as empresas do Bling (Zagodini e Com Amor de Mãe).</div>';return;}
+  const forns=[...new Set([...(P.pedidosCompra||[]).map(p=>p.forn),...Object.keys(P.prazos||{})])].sort();
+  let h='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="aba" onclick="VIS=\'forn\';render()">← Fornecedores</button><b>Pedidos de compra em aberto</b><small>(Bling · em aberto e em andamento)</small><span style="flex:1"></span><select onchange="PEDQ=this.value;render()"><option value="">Todos os fornecedores</option>'+forns.map(f=>'<option'+(f===PEDQ?' selected':'')+'>'+esc(f)+'</option>').join('')+'</select></div>';
+  if(!A.length)h+='<div class="aviso">Nenhum pedido de compra em aberto.</div>';
+  else{h+='<table style="margin-top:8px"><tr><th class="l">Situação</th><th>Pedido</th><th class="l">Fornecedor</th><th>Data</th><th>Dias em aberto</th><th>Previsão</th><th>Prazo real do fornecedor</th><th>Itens</th><th>Já recebidos</th><th>Valor</th><th>Conta como a receber</th></tr>';
+    for(const p of A){const s=sitPed(p),h1=P.prazos?.[p.forn],rec=p.itens.filter(i=>i.recebido).length;
+      h+='<tr><td class="l"><span class="sit '+s[2]+'">'+s[1]+'</span></td><td><b>'+p.numero+'</b></td><td class="l">'+esc(p.forn)+'</td><td>'+dt(p.data)+'</td><td>'+p.dias+'</td><td>'+dt(p.prevista)+'</td><td>'+(h1?n0(h1.mediana)+' d':'—')+'</td><td title="'+esc(p.itens.map(i=>i.sku+' × '+n0(i.q)+(i.recebido?' (recebido)':'')).join('\n'))+'">'+p.itens.length+'</td><td>'+(rec?rec+' de '+p.itens.length:'—')+'</td><td>'+brl(p.total)+'</td><td>'+(p.recente?'sim':'<small>não (mais de '+P.diasPedido+' dias)</small>')+'</td></tr>';}
+    h+='</table><small>Passe o mouse em "Itens" para ver os produtos. Pedido antigo ainda em aberto no Bling provavelmente já chegou ou foi cancelado: vale fechar lá, para não contar como mercadoria a receber.</small>';}
+  const Pz=Object.entries(P.prazos||{}).filter(([f])=>!PEDQ||f===PEDQ).sort((a,b)=>b[1].n-a[1].n);
+  h+='<div style="margin-top:18px"><b>Prazo real de entrega por fornecedor</b> <small>(pedidos atendidos no último ano: data do pedido → data de entrada da nota no estoque)</small></div>';
+  if(!Pz.length)h+='<div class="aviso">Sem pedidos atendidos com nota de entrada ligada no último ano.</div>';
+  else{h+='<table style="margin-top:6px"><tr><th class="l">Fornecedor</th><th>Pedidos</th><th>Mediana</th><th>Média</th><th>Mín – máx</th><th title="Pedido → emissão da nota">Faturamento</th><th title="Itens do pedido que vieram na nota">Atendimento</th><th>Prazo usado na conta</th><th class="l">Últimos pedidos (pedido → entrada)</th></tr>';
+    for(const [f,x] of Pz)h+='<tr><td class="l"><b>'+esc(f)+'</b></td><td>'+x.n+'</td><td><b>'+n0(x.mediana)+' d</b></td><td>'+n1(x.media)+' d</td><td>'+x.min+' – '+x.max+' d</td><td>'+(x.fat!=null?n0(x.fat)+' d':'—')+'</td><td>'+(x.atendido!=null?Math.round(x.atendido*100)+'%':'—')+'</td><td>'+leadF(f)+' d</td><td class="l"><small>'+x.ultimos.slice(0,6).map(u=>'nº '+u.numero+': '+dt(u.data)+' → '+dt(u.entrada)+' <b>'+u.dias+'d</b>'+(u.semEntrada?'*':'')).join(' · ')+'</small></td></tr>';
+    h+='</table><small>* nota sem data de entrada no Bling: usei a data de emissão. A mediana vale como prazo do fornecedor quando há 2 ou mais pedidos e nada foi digitado na coluna "Prazo".</small>';}
+  $('corpo').innerHTML=h;}
 function ordenar(k){ORD=ORD.k===k?{k,d:-ORD.d}:{k,d:(k==='sku'||k==='nome'||k==='forn')?1:-1};render();}
 function setSug(sku,v){EDIT[sku]=v===''?null:Math.max(0,+v||0);if(EDIT[sku]==null)delete EDIT[sku];render();}
 function renderItens(L){
@@ -115,6 +143,7 @@ function csv(){const L=linhas().filter(x=>(FORN?x.forn===FORN:1)&&x.sug>0);if(!L
 function met(){$('met').innerHTML='<b>Como a conta é feita</b><br>'+
  '• <b>Venda por dia</b> = unidades vendidas no período base ÷ dias do período × (1 + crescimento). Kits vendidos entram nos componentes pela composição do ERP; devoluções saem.<br>'+
  '• <b>Estoque</b> = depósito Geral + Full (real do ML pelo último "Envio para o Full"; sem ele, o depósito Full do Bling) + pedidos de compra em aberto no Bling (opcional).<br>'+
+ '• <b>Prazo do fornecedor</b>: o digitado na tabela; vazio, a mediana real dos pedidos de compra atendidos no último ano (data do pedido → data de entrada da nota no estoque); sem histórico, o padrão.<br>'+
  '• <b>Ponto de pedido</b> = venda/dia × (prazo do fornecedor + segurança). Abaixo dele é <b>Comprar já</b>: a compra chega depois que o estoque acaba.<br>'+
  '• <b>Comprar</b> = venda/dia × (dias a cobrir + prazo + segurança) − estoque. Dá para mudar a quantidade na tabela (fica em azul) antes de baixar o CSV.<br>'+
  '• <b>Margem</b> = lucro ÷ receita das vendas do período, igual à Apuração (custo, tarifas, frete, imposto, ADS e devoluções). Item com margem negativa não entra na sugestão (marcado "Revisar margem"): primeiro ajustar preço ou custo.<br>'+
