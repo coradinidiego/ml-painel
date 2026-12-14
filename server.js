@@ -2298,6 +2298,20 @@ app.get('/debug/kits/:idx', (req, res) => {
   let em = null; try { em = fs.statSync(f).mtime; } catch (e) {}
   res.json({ em, kits: require('./custos_ml').kits(idx) });
 });
+// Admin: gera a NF-e de um pedido de venda do Bling e transmite à SEFAZ. /bling/pedido-nfe/1 { pedido: <id do pedido no Bling> }
+app.post('/bling/pedido-nfe/:idx', express.json(), async (req, res) => {
+  if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
+  const idx = parseInt(req.params.idx), id = String(req.body?.pedido || ''); if (!/^\d+$/.test(id)) return res.status(400).json({ erro: 'pedido' });
+  const c = bling.client(idx), d = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    const ped = (await c.get('/pedidos/vendas/' + id)).data?.data;
+    if (ped?.notaFiscal?.id) return res.status(400).json({ erro: 'pedido já tem nota', nf: ped.notaFiscal.id });
+    const g = (await c.post('/pedidos/vendas/' + id + '/gerar-nfe')).data?.data; const nf = g?.id; await d(2000);
+    let envio = null; try { envio = (await c.post('/nfe/' + nf + '/enviar')).data; } catch (e) { envio = { erro: e.response?.data || e.message }; }
+    let n = null; for (let t = 0; t < 6; t++) { await d(4000); n = (await c.get('/nfe/' + nf)).data?.data; if (![1, 3, 8, 10].includes(Number(n?.situacao))) break; }
+    res.json({ ok: true, nf, numero: n?.numero, situacao: n?.situacao, envio });
+  } catch (e) { res.status(e.response?.status || 500).json({ erro: e.message, body: e.response?.data }); }
+});
 app.post('/bling/post/:idx', express.json({ limit: '1mb' }), async (req, res) => {
   if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
   const p = String(req.body?.path || ''); if (!/^\/produtos\//.test(p)) return res.status(400).json({ erro: 'path não permitido' });
