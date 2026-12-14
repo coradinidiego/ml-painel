@@ -206,6 +206,18 @@ function consolidar(recs, resultados, ok) {
     const k = campDe(r); if (!k) continue;
     if (vistos[k]) recs.splice(recs.indexOf(r), 1); else vistos[k] = r.tipo;
   }
+  // "religar"/"criar" de anúncios que estavam na MESMA campanha (ex.: anúncio normal + catálogo do mesmo produto): uma sugestão só
+  // por campanha (Diego, 14/12: o aviso do Telegram vinha duplicado). Fica a de maior peso; os outros anúncios vão junto (itens)
+  // e entram na campanha nova quando ele clicar.
+  const porCamp = {};
+  for (const r of [...recs].sort((a, b) => b.peso - a.peso)) {
+    if (!['voltar', 'criar'].includes(r.tipo)) continue;
+    const k = campDe(r); if (!k) continue;
+    const b = porCamp[k];
+    if (!b) { porCamp[k] = r; r.itens = [r.item]; continue; }
+    if (!b.itens.includes(r.item)) { b.itens.push(r.item); b.peso += r.peso || 0; b.motivo += ` · junto: ${r.item} (mesma campanha)`; }
+    recs.splice(recs.indexOf(r), 1);
+  }
   // "remover" de um item cuja campanha já tem ajuste/reversão: o ajuste vale para a campanha inteira — remover fica para depois do prazo
   for (const r of [...recs]) if (r.tipo === 'remover' && vistos[campDe(r)] && vistos[campDe(r)] !== 'remover') { recs.splice(recs.indexOf(r), 1); ok.push({ ...r, tipo: 'manter', peso: 0, nota: `${r.motivo} — a campanha já tem uma ação sugerida (${vistos[campDe(r)]}); reavaliar depois dela` }); }
 }
@@ -413,7 +425,17 @@ function rotas(app) {
     if (!admin(req, res)) return;
     const idx = +req.params.idx, { item, budget, acos_target, nome } = req.body || {};
     if (!/^MLB\d+$/.test(item || '') || !(budget > 0) || !(acos_target > 0)) return res.status(400).json({ erro: 'parâmetros inválidos' });
-    try { const r = await A.criarCampanha(idx, item, { nome: nome || item, budget, acos_target }); registrarVolta(idx, item); tira(idx, item); res.json({ ok: true, ...r }); }
+    try {
+      const r = await A.criarCampanha(idx, item, { nome: nome || item, budget, acos_target }); registrarVolta(idx, item);
+      // outros anúncios da mesma sugestão (estavam na mesma campanha): entram na campanha nova
+      const rec = P?.contas.find(c => c.idx === idx)?.recs.find(x => x.item === item && ['voltar', 'criar'].includes(x.tipo));
+      const juntos = [], falhas = [];
+      for (const outro of (rec?.itens || []).filter(x => x !== item && /^MLB\d+$/.test(x))) {
+        try { await A.moverAnuncio(idx, outro, { campaign_id: Number(r.id), status: 'active' }); registrarVolta(idx, outro); juntos.push(outro); }
+        catch (e) { falhas.push(outro + ': ' + erroML(e)); }
+      }
+      tira(idx, item); res.json({ ok: true, ...r, juntos, falhas });
+    }
     catch (e) { res.status(400).json({ erro: erroML(e) }); }
   });
   app.post('/ml/ads-plano/:idx/remover', J, async (req, res) => {
@@ -428,11 +450,15 @@ function rotas(app) {
       catch (e2) { res.status(400).json({ erro: erroML(e2) }); }
     }
   });
-  // todo dia às 7h (Brasília): recalcula e manda o resumo
+  // todo dia às 7h (Brasília): recalcula e manda o resumo — UMA vez por dia (Diego, 14/12: chegava duplicado).
+  // Antes: o cálculo leva mais de 10 min; na checagem seguinte o plano ainda era o de ontem e calcular() (ocupado)
+  // devolvia o plano antigo, que era enviado de novo. Agora o dia do envio é marcado (e gravado) antes de calcular.
+  const ARQ_ENVIO = path.join(DATA, 'apuracao_cache', 'ads_plano_envio.json');
   setInterval(() => {
     const h = hojeSP(), hoje = h.toISOString().slice(0, 10);
-    if (h.getUTCHours() !== 7 || (P?.em && new Date(Date.parse(P.em) - 3 * 3600e3).toISOString().slice(0, 10) === hoje && P.motivo === 'diario')) return;
-    calcular('diario').then(p => { try { require('./telegram').sendTelegram(textoTelegram(p)); } catch (e) {} }).catch(() => {});
+    if (h.getUTCHours() !== 7 || rodando || ler(ARQ_ENVIO, {}).dia === hoje) return;
+    gravar(ARQ_ENVIO, { dia: hoje, em: new Date().toISOString() });
+    calcular('diario').then(p => { if (p?.motivo !== 'diario' || !p.em || Date.now() - Date.parse(p.em) > 3 * 3600e3) return; try { require('./telegram').sendTelegram(textoTelegram(p)); } catch (e) {} }).catch(() => {});
   }, 10 * 60e3).unref?.();
 }
 module.exports = { rotas, calcular };
