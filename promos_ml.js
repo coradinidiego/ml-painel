@@ -380,7 +380,10 @@ async function reserva(idx) {
     if (ultimo - Date.now() < 6 * 864e5) {
       const ini = Math.max(Date.now() + 15 * 60e3, ultimo - 864e5), fimN = ini + 30 * 864e5;
       const br = t => new Date(t - 3 * 3600e3).toISOString().slice(0, 19), dm = t => br(t).slice(8, 10) + '/' + br(t).slice(5, 7);
-      const r = await F.mlReq(idx, 'post', '/seller-promotions/promotions?app_version=v2', { promotion_type: 'SELLER_CAMPAIGN', name: 'Reserva ' + dm(ini) + ' a ' + dm(fimN), sub_type: 'FLEXIBLE_PERCENTAGE', start_date: br(ini), finish_date: br(fimN).slice(0, 11) + '23:59:59' });
+      // o ML recusa nome com "/" ("Invalid name"): nome pelos meses, igual às do Diego (ex.: "Dezembro Janeiro")
+      const MES = ['Janeiro', 'Fevereiro', 'Marco', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+      const m1 = MES[+br(ini).slice(5, 7) - 1], m2 = MES[+br(fimN).slice(5, 7) - 1], nome = m1 === m2 ? m1 : m1 + ' ' + m2;
+      const r = await F.mlReq(idx, 'post', '/seller-promotions/promotions?app_version=v2', { promotion_type: 'SELLER_CAMPAIGN', name: nome, sub_type: 'FLEXIBLE_PERCENTAGE', start_date: br(ini), finish_date: br(fimN).slice(0, 11) + '23:59:59' });
       S.criada = r.data; await delay(3000); camps = await lista();
     }
     const d = F.dados()[idx], itens = new Map([...(d?.semPromo || []), ...(d?.comPromo || [])].map(x => [x.id, x]));
@@ -400,15 +403,23 @@ async function reserva(idx) {
             if (y?.id) { y._sku = (y.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name || y.seller_custom_field || ''; it = y; itens.set(x.id, y); } } catch (e) {} }
           if (!it) { S.erros.push(x.id + ' anúncio não encontrado'); continue; }
           const lo = +x.min_discounted_price, hi = +x.max_discounted_price; if (!(hi > 0)) { S.erros.push(x.id + ' sem faixa de preço'); continue; }
-          // menor preço ,99 com margem ≥ 20%: busca binária em cada trecho (acima e abaixo de R$ 79, onde o frete muda)
+          // regra do Diego (14/12): anúncio que está numa campanha do ML (ex.: Natal) entra na do vendedor com o MESMO preço,
+          // para não ficar sem promoção quando a do ML acabar. Fora da faixa permitida, segue a regra da margem.
           let best = null;
+          try {
+            const P = await mlTenta(idx, '/seller-promotions/items/' + x.id, { app_version: 'v2' });
+            const ml = (Array.isArray(P) ? P : []).filter(p => p.status === 'started' && !['SELLER_CAMPAIGN', 'PRICE_DISCOUNT'].includes(p.type) && +p.price > 0).map(p => +p.price);
+            const pm = ml.length ? Math.min(...ml) : null;
+            if (pm != null && pm >= lo - 0.005 && pm <= hi + 0.005) { best = r2(pm); S.replicadas = (S.replicadas || 0) + 1; }
+          } catch (e) {}
+          // menor preço ,99 com margem ≥ 20%: busca binária em cada trecho (acima e abaixo de R$ 79, onde o frete muda)
           const seg = async (a, b) => {
             let L0 = Math.ceil(a - 0.99), H = Math.floor(b - 0.99); if (H < L0) return;
             const mh = await pct(it, H + 0.99); if (!(mh >= RESERVA_MARGEM)) return;
             let ok = H; while (L0 < ok) { const mid = Math.floor((L0 + ok) / 2); const mm = await pct(it, mid + 0.99); if (mm >= RESERVA_MARGEM) ok = mid; else L0 = mid + 1; }
             if (best == null || ok + 0.99 < best) best = r2(ok + 0.99);
           };
-          try { await seg(Math.max(lo, 79), hi); if (lo < 79) await seg(lo, Math.min(hi, 78.99)); } catch (e) { S.erros.push(x.id + ' margem: ' + e.message); continue; }
+          if (best == null) { try { await seg(Math.max(lo, 79), hi); if (lo < 79) await seg(lo, Math.min(hi, 78.99)); } catch (e) { S.erros.push(x.id + ' margem: ' + e.message); continue; } }
           if (best == null) { S.semMargem.push(it._sku || x.id); continue; }
           let feito = false, ult = '';
           for (let t = 0; t < 5 && !feito; t++) {
