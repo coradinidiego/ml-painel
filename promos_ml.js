@@ -408,7 +408,8 @@ async function reserva(idx) {
           let best = null;
           try {
             const P = await mlTenta(idx, '/seller-promotions/items/' + x.id, { app_version: 'v2' });
-            const ml = (Array.isArray(P) ? P : []).filter(p => p.status === 'started' && !['SELLER_CAMPAIGN', 'PRICE_DISCOUNT'].includes(p.type) && +p.price > 0).map(p => +p.price);
+            // não copia: relâmpago (o Diego cuida, tem limite de unidades) nem campanha com coparticipação do ML (o preço tem a parte do ML)
+            const ml = (Array.isArray(P) ? P : []).filter(p => p.status === 'started' && !['SELLER_CAMPAIGN', 'PRICE_DISCOUNT', 'LIGHTNING', 'SMART', 'PRICE_MATCHING', 'PRICE_MATCHING_MELI_ALL', 'UNHEALTHY_STOCK', 'PRE_NEGOTIATED'].includes(p.type) && !(+p.meli_percentage > 0) && +p.price > 0).map(p => +p.price);
             const pm = ml.length ? Math.min(...ml) : null;
             if (pm != null && pm >= lo - 0.005 && pm <= hi + 0.005) { best = r2(pm); S.replicadas = (S.replicadas || 0) + 1; }
           } catch (e) {}
