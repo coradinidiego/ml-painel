@@ -21,6 +21,8 @@
     const w = raiz.ownerDocument ? raiz.ownerDocument.createTreeWalker(raiz, 4) : raiz.createTreeWalker(raiz.body, 4);
     for (let n; (n = w.nextNode());) {
       const p = n.parentElement; if (!p || /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA)$/.test(p.tagName) || n.data.length > 300) continue;
+      // "Sincronizado com #123…": é o anúncio irmão (mesmo estoque), não um anúncio desta linha
+      if (modo !== 'vendas') { const ctx = (p.textContent || '') + ' ' + (n.previousSibling?.textContent || '') + ' ' + (p.previousElementSibling?.textContent || ''); if (ctx.length < 200 && /sincroniza/i.test(ctx)) continue; }
       por(p, modo === 'vendas' ? idsVenda(n.data) : idsAnuncio(n.data, true));
       // "#" e o número em pedaços separados: olha o elemento de cima
       if (modo !== 'vendas' && /^\s*\d{8,11}\s*$/.test(n.data) && /#/.test((p.textContent || '').slice(0, 30) + (p.parentElement?.textContent || '').slice(0, 30))) por(p, ['MLB' + n.data.trim()]);
@@ -56,6 +58,7 @@
     }
     return null;
   }
-  g.MargemLeitura = { num, idsAnuncio, idsVenda, marcas, linhas, tipoCampo };
+  const ehPreco = t => /^R\$\s?\d{1,3}(\.\d{3})*,\d{2}$/.test(String(t || '').replace(/\s+/g, ' ').trim());
+  g.MargemLeitura = { num, idsAnuncio, idsVenda, marcas, linhas, tipoCampo, ehPreco };
   if (typeof module !== 'undefined') module.exports = g.MargemLeitura;
 })(typeof window !== 'undefined' ? window : globalThis);

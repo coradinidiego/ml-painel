@@ -71,6 +71,52 @@
     return fora;
   }
 
+  // ── margem ao lado do "Preço final" de cada promoção (como no Mercado Turbo) ──
+  const TAGP = 'margem-ml-preco', margemPreco = new Map(), pedindoP = new Set();
+  const CSSP = `:host{all:initial;display:inline-block!important;margin:2px 0 2px 6px;vertical-align:middle;font:12.5px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .m{font-weight:700;padding:2px 7px;border-radius:6px;white-space:nowrap;display:inline-block}.r{background:#fde4e4;color:#a91b1b}.a{background:#fff2c4;color:#765300}.v{background:#dcf5dd;color:#1f6b2a}.V{background:#1f7a36;color:#fff}.x{background:#e8ebf0;color:#4d5765;font-weight:400}`;
+  function colunaPrecoFinal() {   // posição do título "Preço final" na tela
+    const w = document.createTreeWalker(document.body, 4);
+    for (let n; (n = w.nextNode());) if (/^\s*Pre[cç]o final\s*$/i.test(n.data)) { const r = n.parentElement?.getBoundingClientRect(); if (r && r.width) return r; }
+    return null;
+  }
+  function precosNaColuna(linha, col) {   // elementos "R$ 48,97" que estão embaixo do título "Preço final"
+    const out = new Set(), w = document.createTreeWalker(linha, 4);
+    for (let n; (n = w.nextNode());) {
+      if (!/\d,\d{2}/.test(n.data) || n.parentElement?.closest(TAGP + ',' + TAG + ',[data-margem-ml]')) continue;
+      let e = n.parentElement; for (let k = 0; k < 3 && e && !L.ehPreco(e.textContent); k++) e = e.parentElement;
+      if (!e || !L.ehPreco(e.textContent)) continue;
+      const r = e.getBoundingClientRect(), cx = r.left + r.width / 2; if (!r.width || cx < col.left - 25 || cx > col.right + 25) continue;
+      out.add(e);
+    }
+    return [...out];
+  }
+  function selosPreco(linha, id, col, vivos) {
+    const precos = precosNaColuna(linha, col); if (!precos.length) return 0;
+    const d = dados.promos.get(id);
+    for (const e of precos) {
+      const preco = L.num(e.textContent);
+      // a promoção da linha: sobe até o bloco que tem só este preço final
+      let row = e; for (let x = e.parentElement; x && x !== linha && precos.filter(p => x.contains(p)).length === 1; x = x.parentElement) row = x;
+      let m = null, chave = null;
+      if (!d) m = { carregando: true }; else if (d.erro) m = { erro: d.erro };
+      else {
+        const txt = row.innerText || '', ops = d.opcoes || [];
+        const o = ops.filter(o => o.nome && txt.includes(o.nome)).sort((a, b) => b.nome.length - a.nome.length)[0] || ops.find(o => Math.abs(o.preco - preco) < 0.005);
+        if (o && Math.abs(o.preco - preco) < 0.005 && o.m) m = o.m;
+        else if (d.precoAtual && Math.abs(d.precoAtual - preco) < 0.005 && d.atual && !o) m = d.atual;
+        else { chave = id + '|' + preco + '|' + (o?.rebate || 0); m = margemPreco.get(chave) || { carregando: true };
+          if (!margemPreco.has(chave) && !pedindoP.has(chave)) { pedindoP.add(chave); api('/ext/margem', { id, preco, rebate: o?.rebate || 0 }).then(r => { margemPreco.set(chave, r.erro ? { erro: r.erro } : r.m); pedindoP.delete(chave); desenhar(); }); } }
+      }
+      let h = [...e.children].find(c => c.localName === TAGP);
+      if (!h) { h = document.createElement(TAGP); h.attachShadow({ mode: 'open' }); e.append(h); }
+      const v = JSON.stringify(m); if (h._v !== v) { h._v = v;
+        h.shadowRoot.innerHTML = `<style>${CSSP}</style>` + (m.carregando ? '<span class="m x">margem…</span>' : m.erro ? `<span class="m x" title="${esc(m.erro)}">sem margem</span>` : `<span class="m ${cor(m.pct)}" title="${esc(conta(m))}">${P(m.pct)} · ${R(m.lucro)}</span>`); }
+      vivos.add(h);
+    }
+    return precos.length;
+  }
+
   let faixaErro;
   function avisoGeral() {
     if (!erroGeral) { faixaErro?.remove(); faixaErro = null; return; }
@@ -82,9 +128,14 @@
   function desenhar() {
     const modo = modoTela(); obs?.disconnect();
     try {
-      const ach = cfg[modo] ? L.linhas(document, modo) : new Map(), vivas = new Set();
-      for (const [id, linha] of ach) vivas.add(caixa(linha, id, modo));
+      const ach = cfg[modo] ? L.linhas(document, modo) : new Map(), vivas = new Set(), vivosP = new Set();
+      const col = modo === 'promos' && ach.size ? colunaPrecoFinal() : null;
+      for (const [id, linha] of ach) {
+        if (col) { const n = selosPreco(linha, id, col, vivosP); if (n) continue; }
+        vivas.add(caixa(linha, id, modo));
+      }
       document.querySelectorAll('[data-margem-ml]').forEach(n => { if (!vivas.has(n)) n.remove(); });
+      document.querySelectorAll(TAGP).forEach(n => { if (!vivosP.has(n)) n.remove(); });
       buscar(modo, [...ach.keys()].filter(id => !dados[modo].has(id) && !pedindo.has(id)));
     } finally { obs?.observe(document.body, { childList: true, subtree: true, characterData: true }); }
   }
