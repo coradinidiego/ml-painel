@@ -507,4 +507,13 @@ function rotas(app, fontes) {
     if (!STR[idx]?.rodando) reserva(idx).catch(() => {}); res.json({ ok: true });
   });
 }
-module.exports = { rotas, jaEmPromo, trocarDescontoProprio, entrarCampanhasMesmoPreco, fimDesconto };
+// usado pela extensão do Chrome (extensao.js): acha o anúncio nas três contas, com o cálculo que já está pronto
+function localizar(itemId) {
+  for (const idx of [0, 1, 2]) {
+    const it = F && acharItem(idx, itemId); if (!it) continue;
+    const x = ST[idx]?.itens?.find(y => y.id === itemId), c = x?.catalogo;
+    return { idx, it, cat: c ? { status: c.status, ptw: c.ptw, s2price: c.s2 } : null, calc: x || null, calcEm: ST[idx]?.em || null };
+  }
+  return null;
+}
+module.exports = { rotas, opcoesItem, localizar, jaEmPromo, trocarDescontoProprio, entrarCampanhasMesmoPreco, fimDesconto };

@@ -1,0 +1,151 @@
+// Desenha a margem nas telas do ML. Só leitura: não clica, não preenche e não salva nada no Mercado Livre.
+(function () {
+  const L = window.MargemLeitura, TAG = 'margem-ml-caixa';
+  const modoTela = () => /\/vendas/.test(location.pathname) ? 'vendas' : 'promos';
+  const cfg = { promos: true, vendas: true };
+  const dados = { promos: new Map(), vendas: new Map() }, pedindo = new Set(), abertas = new Set();
+  let erroGeral = null, ultimoId = null;
+  const R = v => v == null ? '—' : (v < 0 ? '−' : '') + 'R$ ' + Math.abs(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const P = v => v == null ? '—' : v.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+  const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const cor = p => p == null ? 'x' : p < 5 ? 'r' : p < 10 ? 'a' : p < 15 ? 'v' : 'V';   // as mesmas cores da Precificação do painel
+  const dia = d => d ? new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }) : '';
+  const api = (rota, corpo) => new Promise(ok => { try { chrome.runtime.sendMessage({ tipo: 'api', rota, corpo }, r => ok(chrome.runtime.lastError ? { erro: 'recarregue a página (a extensão foi atualizada)' } : r || { erro: 'sem resposta' })); } catch (e) { ok({ erro: 'recarregue a página (a extensão foi atualizada)' }); } });
+
+  const CSS = `:host{all:initial;display:block!important;flex:1 0 100%;grid-column:1/-1;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#1f2733}
+  *{box-sizing:border-box}.c{margin:6px 12px 10px;padding:8px 12px;background:#f7f9fc;border:1px solid #d9e0ea;border-radius:8px}
+  .l{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}.m{font-weight:700;padding:2px 8px;border-radius:6px;white-space:nowrap}
+  .r{background:#fde4e4;color:#a91b1b}.a{background:#fff2c4;color:#765300}.v{background:#dcf5dd;color:#1f6b2a}.V{background:#1f7a36;color:#fff}.x{background:#e8ebf0;color:#4d5765}
+  .s{color:#5b6675;font-size:12px}button{font:inherit;font-size:12px;border:1px solid #c5cfdd;background:#fff;color:#1f2733;border-radius:6px;padding:3px 9px;cursor:pointer}button:hover{background:#eef3fa}
+  .t{overflow-x:auto;margin-top:8px}table{border-collapse:collapse;width:100%;font-size:12.5px}th{font-weight:600;color:#5b6675;text-align:left;padding:4px 8px}td{padding:5px 8px;border-top:1px solid #e3e8f0}.n{text-align:right;white-space:nowrap}
+  input{font:inherit;width:84px;padding:3px 6px;border:1px solid #c5cfdd;border-radius:6px;background:#fff;color:#1f2733}`;
+  const selo = m => !m ? '' : m.erro ? `<span class="m x">${esc(m.erro)}</span>` : `<span class="m ${cor(m.pct)}" title="${esc(conta(m))}">${P(m.pct)} · ${R(m.lucro)}</span>`;
+  const conta = m => `Preço ${R(m.preco ?? m.receita)} − custo ${R(m.custo)} − tarifa ${R(m.tarifa)} − frete ${R(m.frete)} − imposto ${R(m.imposto)} − insumos ${R(m.embalagem)}${m.rebate ? ' + rebate ' + R(m.rebate) : ''} = ${R(m.lucro)}`;
+
+  function htmlAnuncio(d, id) {
+    if (!d) return '<span class="s">Calculando margem…</span>';
+    if (d.erro) return `<span class="s">Margem: ${esc(d.erro)}</span>`;
+    const ab = abertas.has(id);
+    let h = `<div class="l"><span>Hoje ${R(d.precoAtual)}</span>${selo(d.atual)}${d.ativa ? `<span class="s">em “${esc(d.ativa.nome)}”</span>` : '<span class="s">sem promoção ativa</span>'}
+      ${d.ganhar?.ptw ? `<span class="s">ganha o catálogo a ${R(d.ganhar.ptw)}</span>${selo(d.ganhar.m)}` : ''}
+      ${d.opcoes?.length ? `<button data-a="abrir" aria-expanded="${ab}">${ab ? 'Esconder' : 'Ver'} promoções (${d.opcoes.length})</button>` : ''}<button data-a="atualizar">Atualizar</button></div>`;
+    if (ab) h += `<div class="t"><table><tr><th>Promoção</th><th>Situação</th><th class="n">Preço</th><th class="n">Desconto</th><th class="n">ML paga</th><th>Margem</th><th>Período</th></tr>${d.opcoes.map(o => {
+      const ch = o.original || d.cheio;
+      return `<tr><td>${esc(o.nome)}${o.tipoNome && o.tipoNome !== o.nome ? `<div class="s">${esc(o.tipoNome)}</div>` : ''}</td><td>${esc(o.situacao)}</td><td class="n">${R(o.preco)}${o.livre && o.faixa ? `<div class="s">${R(o.faixa[0])} a ${R(o.faixa[1])}</div>` : ''}</td><td class="n">${ch > 0 ? P((1 - o.preco / ch) * 100) : '—'}</td><td class="n">${o.rebate ? R(o.rebate) : '—'}</td><td>${selo(o.m)}${o.catalogo ? `<div class="s">${esc(o.catalogo)} o catálogo</div>` : ''}</td><td class="s">${dia(o.inicio)}${o.fim ? ' a ' + dia(o.fim) : ''}</td></tr>`; }).join('')}</table></div>
+      <div class="l" style="margin-top:8px"><label>Simular desconto <input data-a="pct" inputmode="decimal" placeholder="%"></label><label>ou preço <input data-a="preco" inputmode="decimal" placeholder="R$"></label><span data-a="sim"></span></div>
+      <div class="s" style="margin-top:6px">Preço cheio ${R(d.cheio)} · ${esc(d.empresa)} · ${esc(d.sku)}${d.em ? ' · calculado ' + new Date(d.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>`;
+    return h;
+  }
+  function htmlVenda(d) {
+    if (!d) return '<span class="s">Calculando margem…</span>';
+    if (d.erro) return `<span class="s">Margem: ${esc(d.erro)}</span>`;
+    if (d.cancelada) return '<span class="s">Venda cancelada ou devolvida: sem margem</span>';
+    return `<div class="l"><span class="m ${cor(d.pct)}">${d.lucro == null ? 'sem custo no ERP' : P(d.pct) + ' · ' + R(d.lucro)}</span><span class="s">Venda ${R(d.receita)} − custo ${d.lucro == null ? '?' : R(d.custo)} − tarifa ${R(d.tarifa)} − frete ${R(d.frete)} − imposto ${R(d.imposto)} − insumos ${R(d.embalagem)}${d.rebate ? ' + rebate ' + R(d.rebate) : ''}</span></div>${d.avisos?.length ? `<div class="s" style="margin-top:4px">Atenção: ${esc(d.avisos.join(' · '))}</div>` : ''}`;
+  }
+
+  function caixa(linha, id, modo) {
+    const tr = linha.tagName === 'TR' || linha.tagName === 'TBODY';
+    const alvo = linha.tagName === 'TBODY' ? linha.lastElementChild || linha : linha;
+    let fora = alvo.nextElementSibling; fora = fora?.dataset?.margemMl === id ? fora : null;
+    if (!fora) {
+      fora = document.createElement(tr ? 'tr' : linha.tagName === 'LI' ? 'li' : 'div'); fora.dataset.margemMl = id; if (!tr) fora.style.cssText = 'list-style:none;width:100%';
+      let dentro = fora; if (tr) { dentro = document.createElement('td'); dentro.colSpan = 50; dentro.style.padding = '0'; fora.append(dentro); }
+      const h = document.createElement(TAG); dentro.append(h); const s = h.attachShadow({ mode: 'open' }); s.innerHTML = `<style>${CSS}</style><div class="c"></div>`;
+      s.addEventListener('click', async ev => {
+        ev.stopPropagation(); const a = ev.target.closest?.('button')?.dataset.a;
+        if (a === 'abrir') { abertas.has(id) ? abertas.delete(id) : abertas.add(id); h._v = null; desenhar(); }
+        if (a === 'atualizar') { dados.promos.delete(id); h._v = null; desenhar(); const r = await api('/ext/promos', { ids: [id], atualizar: true }); dados.promos.set(id, r.erro ? r : r.itens?.[id]); desenhar(); }
+      });
+      let tm, vez = 0;
+      s.addEventListener('input', ev => {
+        ev.stopPropagation(); const a = ev.target.dataset.a, d = dados.promos.get(id), v = L.num(ev.target.value), sim = s.querySelector('[data-a=sim]'); clearTimeout(tm); const n = ++vez;
+        const outro = s.querySelector(a === 'pct' ? '[data-a=preco]' : '[data-a=pct]'); if (outro) outro.value = '';
+        const preco = a === 'pct' ? (d?.cheio && v != null && v < 100 ? d.cheio * (1 - v / 100) : null) : v; if (!(preco > 0)) { sim.innerHTML = ''; return; }
+        sim.innerHTML = '<span class="s">calculando…</span>';
+        tm = setTimeout(async () => { const r = await api('/ext/margem', { id, preco }); if (n === vez) sim.innerHTML = r.erro ? `<span class="s">${esc(r.erro)}</span>` : `${R(r.preco)} ${selo(r.m)} <span class="s">sem rebate</span>`; }, 350);
+      });
+      alvo.after(fora);
+    }
+    const h = fora.querySelector(TAG), d = dados[modo].get(id), v = JSON.stringify(d) + abertas.has(id) + modo;
+    if (h._v !== v) { h._v = v; h.shadowRoot.querySelector('.c').innerHTML = modo === 'vendas' ? htmlVenda(d) : htmlAnuncio(d, id); }
+    return fora;
+  }
+
+  let faixaErro;
+  function avisoGeral() {
+    if (!erroGeral) { faixaErro?.remove(); faixaErro = null; return; }
+    if (!faixaErro) { faixaErro = document.createElement(TAG); faixaErro.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:2147483646;width:340px'; faixaErro.attachShadow({ mode: 'open' }); document.documentElement.append(faixaErro); }
+    faixaErro.shadowRoot.innerHTML = `<style>${CSS}a{color:#1357b5}</style><div class="c">${erroGeral === 'login' ? 'Para ver a margem, <a href="https://zagodini-gestao.up.railway.app/painel.html" target="_blank">entre no painel</a> neste Chrome e recarregue esta página.' : 'Margem ML: ' + esc(erroGeral)}</div>`;
+  }
+
+  let obs;
+  function desenhar() {
+    const modo = modoTela(); obs?.disconnect();
+    try {
+      const ach = cfg[modo] ? L.linhas(document, modo) : new Map(), vivas = new Set();
+      for (const [id, linha] of ach) vivas.add(caixa(linha, id, modo));
+      document.querySelectorAll('[data-margem-ml]').forEach(n => { if (!vivas.has(n)) n.remove(); });
+      buscar(modo, [...ach.keys()].filter(id => !dados[modo].has(id) && !pedindo.has(id)));
+    } finally { obs?.observe(document.body, { childList: true, subtree: true, characterData: true }); }
+  }
+  async function buscar(modo, ids) {
+    if (!ids.length || erroGeral === 'login') return;
+    ids.forEach(i => pedindo.add(i));
+    for (let i = 0; i < ids.length; i += 10) {   // de 10 em 10: as primeiras linhas aparecem logo
+      const parte = ids.slice(i, i + 10), r = await api(modo === 'vendas' ? '/ext/vendas' : '/ext/promos', { ids: parte });
+      if (r.erro) { erroGeral = r.erro; for (const id of ids.slice(i)) { dados[modo].set(id, { erro: r.erro === 'login' ? 'entre no painel' : r.erro }); pedindo.delete(id); } break; }
+      erroGeral = null; const M = r.itens || r.vendas || {};
+      for (const id of parte) { dados[modo].set(id, M[id] || { erro: 'sem resposta' }); pedindo.delete(id); }
+      desenhar();
+    }
+    avisoGeral(); desenhar();
+  }
+
+  // ── digitou um desconto ou preço nos campos do próprio ML: margem na hora, num aviso ao lado do campo ──
+  const bal = document.createElement(TAG); bal.style.cssText = 'position:fixed;z-index:2147483647;display:none!important;max-width:360px'; bal.attachShadow({ mode: 'open' }); document.documentElement.append(bal);
+  const balao = (inp, h) => {
+    if (!h) { bal.style.setProperty('display', 'none', 'important'); return; }
+    bal.shadowRoot.innerHTML = `<style>${CSS}.c{margin:0;background:#fff;box-shadow:0 6px 22px rgba(20,30,50,.22)}</style><div class="c">${h}</div>`;
+    bal.style.setProperty('display', 'block', 'important'); const r = inp.getBoundingClientRect(), b = bal.getBoundingClientRect();
+    bal.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px'; bal.style.top = (r.bottom + b.height + 14 < innerHeight ? r.bottom + 6 : Math.max(8, r.top - b.height - 6)) + 'px';
+  };
+  function idDoCampo(inp) {   // anúncio da linha; em janela/painel lateral sem número, o último anúncio em que você clicou
+    for (let x = inp; x && x !== document.body; x = x.parentElement) { const s = new Set(L.marcas(x, 'promos').values()); if (s.size === 1) return { id: [...s][0], certo: true }; if (s.size > 1) return null; }
+    return ultimoId ? { id: ultimoId, certo: false } : null;
+  }
+  let tmB, vezB = 0;
+  async function digitou(inp) {
+    if (modoTela() !== 'promos' || !cfg.promos || inp.tagName !== 'INPUT' || /checkbox|radio|search|date/.test(inp.type)) return;
+    const tipo = L.tipoCampo(inp), v = L.num(inp.value), n = ++vezB; clearTimeout(tmB);
+    if (!tipo || !(v > 0)) return balao();
+    const q = idDoCampo(inp); if (!q) return balao();
+    tmB = setTimeout(async () => {
+      let d = dados.promos.get(q.id); if (!d) { const r = await api('/ext/promos', { ids: [q.id] }); d = r.itens?.[q.id]; if (d) dados.promos.set(q.id, d); }
+      if (!d || d.erro || n !== vezB) return;
+      const preco = tipo === 'pct' ? (v < 100 && d.cheio ? d.cheio * (1 - v / 100) : null) : v; if (!(preco > 0)) return balao();
+      // rebate: só quando o nome de UMA promoção (com parte paga pelo ML) aparece perto do campo
+      let reb = 0; for (let x = inp, k = 0; x && k < 8; x = x.parentElement, k++) { const t = x.innerText || ''; if (t.length > 1500) break; const a = d.opcoes.filter(o => o.nome && t.includes(o.nome)); if (a.length === 1) { reb = a[0].rebate || 0; break; } if (a.length > 1) break; }
+      const r = await api('/ext/margem', { id: q.id, preco, rebate: reb }); if (n !== vezB) return;
+      balao(inp, r.erro ? esc(r.erro) : `<div class="l"><b>${R(r.preco)}</b>${selo(r.m)}</div><div class="s" style="margin-top:4px">${r.m.erro ? '' : esc(conta(r.m)) + '<br>'}${q.certo ? '' : 'Confira o anúncio: '}${esc(d.sku)} · ${esc(d.titulo)}</div>`);
+    }, 350);
+  }
+  document.addEventListener('input', ev => { if (ev.target?.tagName === 'INPUT') digitou(ev.target); }, true);
+  document.addEventListener('focusin', ev => { if (ev.target?.tagName === 'INPUT') digitou(ev.target); }, true);
+  document.addEventListener('focusout', () => { vezB++; clearTimeout(tmB); balao(); }, true);
+  addEventListener('scroll', () => balao(), { capture: true, passive: true });
+  document.addEventListener('pointerdown', ev => { if (modoTela() !== 'promos') return; for (let x = ev.target; x && x !== document.body; x = x.parentElement) { const s = new Set(L.marcas(x, 'promos').values()); if (s.size === 1) { ultimoId = [...s][0]; return; } if (s.size > 1) return; } }, true);
+
+  // ── diagnóstico para o Claude acertar a leitura da tela: só a estrutura; nomes e textos vão mascarados ──
+  function diagnostico() {
+    const modo = modoTela(), ach = L.linhas(document, modo), p = [...ach.values()][0];
+    const masc = t => t.trim().replace(/\s+/g, ' ').slice(0, 60).replace(/\p{L}+/gu, w => /^(R|de|desconto|preço|final|campanha|participar|alterar|ativa|programada|promoção|venda|MLB|você|recebe|editar|total)$/i.test(w) ? w : 'x'.repeat(Math.min(w.length, 6)));
+    const ver = (e, n) => n > 14 || e.dataset?.margemMl || e.localName === TAG ? '' : `${' '.repeat(n)}<${e.localName}${e.className && typeof e.className === 'string' ? ' .' + e.className.trim().split(/\s+/).slice(0, 3).join('.') : ''}${e.localName === 'input' ? ' type=' + e.type : ''}> ${[...e.childNodes].filter(x => x.nodeType === 3 && x.data.trim()).map(x => masc(x.data)).join(' | ')}\n` + [...e.children].slice(0, 25).map(c => ver(c, n + 1)).join('');
+    const base = p || document.querySelector('[role=dialog],main') || document.body;
+    return `Margem ML ${chrome.runtime.getManifest().version}\n${location.host}${location.pathname.replace(/\d{6,}/g, 'N')}\nmodo ${modo} · achados ${ach.size} · com dados ${dados[modo].size} · erro ${erroGeral || '-'}\npai: ${p?.parentElement?.localName} .${p?.parentElement?.className} display=${p ? getComputedStyle(p.parentElement).display : ''}\n` + ver(base, 0).slice(0, 30000);
+  }
+  chrome.runtime.onMessage.addListener((m, q, r) => { if (m?.tipo === 'diag') r({ texto: diagnostico() }); if (m?.tipo === 'estado') r({ modo: modoTela(), achados: L.linhas(document, modoTela()).size, erro: erroGeral }); });
+
+  let tmD; const agendar = () => { clearTimeout(tmD); tmD = setTimeout(desenhar, 400); };
+  chrome.storage.onChanged.addListener(c => { for (const k of ['promos', 'vendas']) if (c[k]) cfg[k] = c[k].newValue !== false; desenhar(); });
+  chrome.storage.local.get(['promos', 'vendas']).then(c => { cfg.promos = c.promos !== false; cfg.vendas = c.vendas !== false; obs = new MutationObserver(agendar); desenhar(); });
+})();
