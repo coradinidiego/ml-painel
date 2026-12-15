@@ -71,41 +71,51 @@
     return fora;
   }
 
-  // ── margem ao lado do "Preço final" de cada promoção (como no Mercado Turbo) ──
+  // ── margem na coluna "Você recebe" de cada promoção (como no Mercado Turbo), calculada no "Preço final" da mesma linha ──
   const TAGP = 'margem-ml-preco', margemPreco = new Map(), pedindoP = new Set();
   const CSSP = `:host{all:initial;display:inline-block!important;margin:2px 0 2px 6px;vertical-align:middle;font:12.5px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
   .m{font-weight:700;padding:2px 7px;border-radius:6px;white-space:nowrap;display:inline-block}.r{background:#fde4e4;color:#a91b1b}.a{background:#fff2c4;color:#765300}.v{background:#dcf5dd;color:#1f6b2a}.V{background:#1f7a36;color:#fff}.x{background:#e8ebf0;color:#4d5765;font-weight:400}`;
-  function colunaPrecoFinal() {   // posição do título "Preço final" na tela
+  function titulo(re) {   // posição de um título de coluna na tela
     const w = document.createTreeWalker(document.body, 4);
-    for (let n; (n = w.nextNode());) if (/^\s*Pre[cç]o final\s*$/i.test(n.data)) { const r = n.parentElement?.getBoundingClientRect(); if (r && r.width) return r; }
+    for (let n; (n = w.nextNode());) if (re.test(n.data)) { const r = n.parentElement?.getBoundingClientRect(); if (r && r.width) return r; }
     return null;
   }
-  function precosNaColuna(linha, col) {   // elementos "R$ 48,97" que estão embaixo do título "Preço final"
-    const out = new Set(), w = document.createTreeWalker(linha, 4);
+  function precosNaColuna(raiz, col) {   // elementos "R$ 48,97" embaixo de um título de coluna
+    const out = new Set(), w = document.createTreeWalker(raiz, 4);
     for (let n; (n = w.nextNode());) {
       if (!/\d,\d{2}/.test(n.data) || n.parentElement?.closest(TAGP + ',' + TAG + ',[data-margem-ml]')) continue;
       let e = n.parentElement; for (let k = 0; k < 3 && e && !L.ehPreco(e.textContent); k++) e = e.parentElement;
       if (!e || !L.ehPreco(e.textContent)) continue;
-      const r = e.getBoundingClientRect(), cx = r.left + r.width / 2; if (!r.width || cx < col.left - 25 || cx > col.right + 25) continue;
+      const r = e.getBoundingClientRect(), cx = r.left + r.width / 2; if (!r.width || cx < col.left - 30 || cx > col.right + 30) continue;
       out.add(e);
     }
     return [...out];
   }
-  function selosPreco(linha, id, col, vivos) {
-    const precos = precosNaColuna(linha, col); if (!precos.length) return 0;
-    const d = dados.promos.get(id);
-    for (const e of precos) {
-      const preco = L.num(e.textContent);
-      // a promoção da linha: sobe até o bloco que tem só este preço final
-      let row = e; for (let x = e.parentElement; x && x !== linha && precos.filter(p => x.contains(p)).length === 1; x = x.parentElement) row = x;
-      let m = null, chave = null;
+  // devolve os ids de anúncio que ganharam selo; o resto fica com a caixa
+  function selosPromos(vivos) {
+    const feitos = new Set(), cF = titulo(/^\s*Pre[cç]o final\s*$/i), cR = titulo(/^\s*Voc[eê] recebe\s*$/i);
+    if (!cF || !cR) return feitos;
+    const finais = precosNaColuna(document.body, cF), receb = precosNaColuna(document.body, cR); if (!finais.length || !receb.length) return feitos;
+    const M = L.marcas(document, 'promos');
+    for (const e of receb) {
+      // a linha da promoção: sobe até achar o "Preço final" correspondente (e só um)
+      let row = null, fin = null;
+      for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) { const f = finais.filter(p => x.contains(p)); if (f.length === 1) { row = x; fin = f[0]; break; } if (f.length > 1) break; }
+      if (!fin) continue;
+      // o anúncio: sobe a partir da linha até achar exatamente um número de anúncio
+      let id = null;
+      for (let x = row; x && x !== document.body; x = x.parentElement) { const s = new Set(); for (const [el, i] of M) if (x.contains(el)) s.add(i); if (s.size === 1) { id = [...s][0]; break; } if (s.size > 1) break; }
+      if (!id) continue;
+      feitos.add(id);
+      const preco = L.num(fin.textContent), d = dados.promos.get(id);
+      let m;
       if (!d) m = { carregando: true }; else if (d.erro) m = { erro: d.erro };
       else {
         const txt = row.innerText || '', ops = d.opcoes || [];
         const o = ops.filter(o => o.nome && txt.includes(o.nome)).sort((a, b) => b.nome.length - a.nome.length)[0] || ops.find(o => Math.abs(o.preco - preco) < 0.005);
         if (o && Math.abs(o.preco - preco) < 0.005 && o.m) m = o.m;
-        else if (d.precoAtual && Math.abs(d.precoAtual - preco) < 0.005 && d.atual && !o) m = d.atual;
-        else { chave = id + '|' + preco + '|' + (o?.rebate || 0); m = margemPreco.get(chave) || { carregando: true };
+        else if (!o && d.atual && Math.abs((d.precoAtual || 0) - preco) < 0.005) m = d.atual;
+        else { const chave = id + '|' + preco + '|' + (o?.rebate || 0); m = margemPreco.get(chave) || { carregando: true };
           if (!margemPreco.has(chave) && !pedindoP.has(chave)) { pedindoP.add(chave); api('/ext/margem', { id, preco, rebate: o?.rebate || 0 }).then(r => { margemPreco.set(chave, r.erro ? { erro: r.erro } : r.m); pedindoP.delete(chave); desenhar(); }); } }
       }
       let h = [...e.children].find(c => c.localName === TAGP);
@@ -114,7 +124,7 @@
         h.shadowRoot.innerHTML = `<style>${CSSP}</style>` + (m.carregando ? '<span class="m x">margem…</span>' : m.erro ? `<span class="m x" title="${esc(m.erro)}">sem margem</span>` : `<span class="m ${cor(m.pct)}" title="${esc(conta(m))}">${P(m.pct)} · ${R(m.lucro)}</span>`); }
       vivos.add(h);
     }
-    return precos.length;
+    return feitos;
   }
 
   let faixaErro;
@@ -129,11 +139,9 @@
     const modo = modoTela(); obs?.disconnect();
     try {
       const ach = cfg[modo] ? L.linhas(document, modo) : new Map(), vivas = new Set(), vivosP = new Set();
-      const col = modo === 'promos' && ach.size ? colunaPrecoFinal() : null;
-      for (const [id, linha] of ach) {
-        if (col) { const n = selosPreco(linha, id, col, vivosP); if (n) continue; }
-        vivas.add(caixa(linha, id, modo));
-      }
+      const feitos = modo === 'promos' && cfg.promos ? selosPromos(vivosP) : new Set();
+      for (const id of feitos) if (!ach.has(id)) ach.set(id, null);
+      for (const [id, linha] of ach) if (!feitos.has(id) && linha) vivas.add(caixa(linha, id, modo));
       document.querySelectorAll('[data-margem-ml]').forEach(n => { if (!vivas.has(n)) n.remove(); });
       document.querySelectorAll(TAGP).forEach(n => { if (!vivosP.has(n)) n.remove(); });
       buscar(modo, [...ach.keys()].filter(id => !dados[modo].has(id) && !pedindo.has(id)));
