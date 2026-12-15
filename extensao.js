@@ -77,7 +77,7 @@ function rotas(app, F) {
     // cálculo guardado com preço diferente do que o anúncio tem agora não serve: refaz
     const agora = A.it.sale_amount || A.it.price, velho = A.calc && Math.abs((A.calc.precoAtual || 0) - agora) > 0.05;
     let x = !atualizar && !velho && A.calc, em = A.calcEm;
-    if (!x && (atualizar || velho)) A = { ...A, it: await precoDeAgora(A.idx, A.it) };
+    if (!x) A = { ...A, it: await precoDeAgora(A.idx, A.it) };
     if (!x) { x = await promos.opcoesItem(A.idx, await F.uid(A.idx), A.it, A.cat, await cm.custosErp(A.idx).catch(() => ({}))); em = new Date().toISOString(); }
     const v = { id, conta: A.idx, empresa: NOMES[A.idx], titulo: A.it.title, sku: A.it._sku || '', em, cheio: +(A.it.regular_amount || A.it.original_price || x.opcoes?.find(o => o.original)?.original || A.it.price) || null,
       precoAtual: x.precoAtual, atual: x.atual, ativa: x.ativa || null, ganhar: x.ganhar ? { ptw: x.ganhar.ptw, m: x.ganhar.m } : null,
