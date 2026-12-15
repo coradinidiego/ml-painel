@@ -2366,6 +2366,7 @@ require('./nfe_shein')(app); // NF-e automática dos pedidos SHEIN no Bling
 })();
 
 require('./nfe_rejeitadas')(app); // NF-e rejeitadas: corrige bairro/município pelo CEP e retransmite
+require('./nf_ml_lufe')(app, { mlReq }); // Lufe: NF autorizada no Tiny que não chegou ao ML — anexa o XML direto no ML, só de madrugada
 require('./nfe_shopee')(app); // Shopee: NF-e autorizada no Bling e pendente na Shopee → manda a nota e organiza o envio
 try { const esp = require('./estoque_espelho'); esp.rotas(app); esp.iniciar(); } catch (e) { console.warn('[espelho] não carregou', e.message); } // estoque compartilhado entre contas do Bling (ex.: 609 Zagodini x Com Amor de Mãe)
 require('./despesas')(app); // despesas fixas → DRE e ponto de equilíbrio
