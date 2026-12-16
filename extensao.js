@@ -57,7 +57,10 @@ function rotas(app, F) {
         const it = await F.ml(idx, '/items/' + id, { include_attributes: 'all' });
         for (const k of CONTAS) if (String(await F.uid(k)) === String(it.seller_id)) {
           it._sku = (it.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name || it.seller_custom_field || '';
-          const v = { em: Date.now(), idx: k, it, cat: null }; anuncios.set(id, v); return v;
+          // anúncio de catálogo fora da lista do painel: busca na hora se está ganhando e o preço para ganhar
+          let cat = null;
+          if (it.catalog_listing) try { const p = await F.ml(k, '/items/' + id + '/price_to_win', { siteId: 'MLB', version: 'v2' }); if (p?.status) cat = { status: p.status === 'winning' ? 'winning' : 'competing', ptw: p.status === 'winning' ? null : (p.price_to_win || null), s2price: null }; } catch (e) {}
+          const v = { em: Date.now(), idx: k, it, cat }; anuncios.set(id, v); return v;
         }
         throw new Error('anúncio de outro vendedor');
       } catch (e) { erro = e; if (e.message === 'anúncio de outro vendedor') break; }
@@ -80,7 +83,8 @@ function rotas(app, F) {
     if (!x) A = { ...A, it: await precoDeAgora(A.idx, A.it) };
     if (!x) { x = await promos.opcoesItem(A.idx, await F.uid(A.idx), A.it, A.cat, await cm.custosErp(A.idx).catch(() => ({}))); em = new Date().toISOString(); }
     const v = { id, conta: A.idx, empresa: NOMES[A.idx], titulo: A.it.title, sku: A.it._sku || '', em, cheio: +(A.it.regular_amount || A.it.original_price || x.opcoes?.find(o => o.original)?.original || A.it.price) || null,
-      precoAtual: x.precoAtual, atual: x.atual, ativa: x.ativa || null, ganhar: x.ganhar ? { ptw: x.ganhar.ptw, m: x.ganhar.m } : null,
+      precoAtual: x.precoAtual, atual: x.atual, ativa: x.ativa || null, ganhar: x.ganhar ? { ptw: x.ganhar.ptw, m: x.ganhar.m, via: x.ganhar.via ? { nome: x.ganhar.via.nome, preco: x.ganhar.via.preco, m: x.ganhar.via.m } : null } : null,
+      catalogo: A.cat ? { status: A.cat.status, ptw: A.cat.ptw || null } : null,
       opcoes: (x.opcoes || []).map(o => ({ id: o.id, tipo: o.tipo, tipoNome: o.tipoNome, nome: o.nome, situacao: o.situacao, preco: o.preco, original: o.original, meliPct: o.meliPct, rebate: o.rebate, faixa: o.faixa, livre: !!o.livre, inicio: o.inicio, fim: o.fim, catalogo: o.catalogo || null, m: o.m })) };
     if (atualizar || !A.calc) calculados.set(id, { em: Date.now(), v });
     return v;
