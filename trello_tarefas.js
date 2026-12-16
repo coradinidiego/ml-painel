@@ -65,6 +65,7 @@ async function notasBling(idx) {
       const doc = String(n.contato?.numeroDocumento || '').replace(/\D/g, '');
       const emit = String(n.chaveAcesso || '').slice(6, 20);
       if (doc.length !== 14 || emit !== doc || FORA.test(n.contato?.nome || '')) continue;   // só nota emitida pelo fornecedor
+      if (idx === 1 && /JOTAVEL/i.test(n.contato?.nome || '')) continue;   // Jotavel é da Zagodini: nota dela no Bling da Com Amor de Mãe não gera cartão (pedido do Diego)
       if (![5, 6, 7].includes(+n.situacao)) continue;
       out.push({ chave: `b${idx}:${n.id}`, id: n.id, numero: n.numero, data: String(n.dataEmissao || '').slice(0, 10), fornecedor: n.contato?.nome || '', erp: 'bling', idx });
     }
