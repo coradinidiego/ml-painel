@@ -7,6 +7,9 @@
  *              Fica de fora devolução de cliente (CPF / nota emitida pela empresa) e notas do ML (Ebazar).
  *       Tiny:  nota de entrada "Registrada" (situação 8), que é a nota de terceiro lançada.
  *
+ *  3) Produto que ZEROU o estoque (depósito Geral no Bling da Zagodini/Com Amor de Mãe, saldo no Tiny da Lufe)
+ *     → cartão na lista "Luann" (conferência de estoque) para contagem/análise. Roda de hora em hora.
+ *
  *  2) Anúncio NOVO no Mercado Livre (as três contas, um por produto — user_product)
  *     → cartão na lista "Videos", com a Natasha, para ela fazer o vídeo.
  *
@@ -24,6 +27,8 @@ const LISTA_PREC = () => process.env.TRELLO_LISTA_PRECIFICACAO || '6b2288eff193d
 const LISTA_VID = () => process.env.TRELLO_LISTA_VIDEOS || '69e8e3565598d810d650ddc9';
 const RAFAELA = '69e931078c84db34c843a722';
 const NATASHA = '6b1c5787832bb2353fc5d40a';
+const LISTA_LUANN = () => process.env.TRELLO_LISTA_LUANN || '69e8e3565598d810d650ddc7';
+const ARQ_EST = path.join(DATA, 'apuracao_cache', 'trello_zerados.json');
 const EMP = [
   { idx: 0, nome: 'Zagodini', uid: 1321998351 },
   { idx: 1, nome: 'Com Amor de Mae', uid: 744235103 },
@@ -157,12 +162,99 @@ async function rodada(ml) {
   return R;
 }
 
+// ── 3) estoque zerado → contagem (Luann) ────────────────────────────────────
+let rodandoEst = false, ultimaEst = null;
+const lerE = () => { try { return JSON.parse(fs.readFileSync(ARQ_EST)); } catch (e) { return {}; } };
+const gravarE = o => { try { fs.mkdirSync(path.dirname(ARQ_EST), { recursive: true }); fs.writeFileSync(ARQ_EST, JSON.stringify(o)); } catch (e) {} };
+const K = s => String(s || '').trim().toUpperCase();
+// Bling: saldo físico do depósito Geral (sem Full e sem depósitos que o Bling manda desconsiderar) de cada produto simples
+async function saldosBling(idx) {
+  const c = require('./bling').client(idx), prods = {};
+  for (let pg = 1; pg <= 300; pg++) {
+    const d = await blingGet(c, `/produtos?limite=100&pagina=${pg}&criterio=2`); await delay(380);
+    for (const p of d?.data || []) if (p.codigo && p.formato === 'S') prods[String(p.id)] = { sku: p.codigo, nome: p.nome };
+    if ((d?.data || []).length < 100) break;
+  }
+  const deps = (await blingGet(c, '/depositos'))?.data || []; await delay(380);
+  const fora = new Set(deps.filter(d => /full|fulfillment/i.test(d.descricao || '') || d.desconsiderarSaldo).map(d => String(d.id)));
+  const ids = Object.keys(prods), out = {};
+  for (let i = 0; i < ids.length; i += 50) {
+    const q = ids.slice(i, i + 50).map(id => 'idsProdutos[]=' + id).join('&');
+    const d = await blingGet(c, '/estoques/saldos?' + q); await delay(380);
+    for (const x of d?.data || []) { const id = String(x.produto?.id), P = prods[id]; if (!P) continue;
+      let g = 0; for (const dp of x.depositos || []) if (!fora.has(String(dp.id))) g += +dp.saldoFisico || 0;
+      out[K(P.sku)] = { s: g, nome: P.nome, sku: P.sku }; }
+  }
+  return out;
+}
+// Tiny: o que mudou de estoque desde a última vez (data em horário de Brasília)
+const brData = d0 => { const d = new Date(d0.getTime() - 3 * 3600e3), q = n => String(n).padStart(2, '0'); return `${q(d.getUTCDate())}/${q(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${q(d.getUTCHours())}:${q(d.getUTCMinutes())}:${q(d.getUTCSeconds())}`; };
+async function mudancasTiny(desde) {
+  const out = {};
+  for (let pg = 1, tot = 1; pg <= tot && pg <= 50; pg++) {
+    const r = await tiny.chamar('lista.atualizacoes.estoque.php', { dataAlteracao: desde, pagina: pg }); await delay(1100);
+    if (r.vazio) break; tot = parseInt(r.numero_paginas || 1);
+    for (const x of r.produtos || []) { const p = x.produto || {}; if (p.id && p.codigo) out[K(p.codigo)] = { s: +p.saldo || 0, nome: p.nome || '', sku: p.codigo, id: String(p.id) }; }
+  }
+  return out;
+}
+async function cartaoZerado(emp, P, erp) {
+  const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10).split('-').reverse().join('/');
+  const desc = `O estoque deste item zerou no ${erp} (${emp}) em ${hoje}.\n\nContar o estoque físico e analisar:\n- se ainda tem unidades: avisar para ajustar o estoque no ${erp} (os anúncios estão zerados);\n- se acabou mesmo: avisar Compras para repor (ou marcar que não volta).\n\nSKU: ${P.sku}\n${P.nome}`;
+  const c = await trello('post', '/cards', { idList: LISTA_LUANN(), pos: 'top', name: `Contagem: ${P.sku} ${String(P.nome).slice(0, 70)} zerou (${emp})`, desc });
+  return c.id;
+}
+async function rodadaEstoque() {
+  if (rodandoEst || !trOk()) return; rodandoEst = true;
+  const S = lerE(), R = { inicio: new Date().toISOString(), cartoes: 0, erros: [] };
+  try {
+    // Bling (Zagodini, Com Amor de Mãe): compara com a foto anterior
+    for (const idx of [0, 1]) {
+      const emp = EMP.find(e => e.idx === idx).nome, k = 'b' + idx;
+      let atual; try { atual = await saldosBling(idx); } catch (e) { R.erros.push('Bling ' + emp + ': ' + e.message); continue; }
+      const ant = S[k]?.saldos;
+      if (ant) for (const [sku, P] of Object.entries(atual)) {
+        if (!(P.s <= 0) || !(ant[sku] > 0)) continue;
+        try { await cartaoZerado(emp, P, 'Bling'); R.cartoes++; } catch (e) { R.erros.push(`${emp} ${P.sku}: ` + (e.response?.data?.message || e.message)); atual[sku].s = ant[sku]; }   // falhou: tenta de novo na próxima
+      }
+      S[k] = { saldos: Object.fromEntries(Object.entries(atual).map(([sku, P]) => [sku, P.s])), em: new Date().toISOString() }; gravarE(S);
+    }
+    // Tiny (Lufe): só o que mudou desde a última rodada; zerou = saldo era positivo (ou desconhecido) e agora é 0, e não é kit
+    const inicio = new Date();
+    if (!S.t?.desde) S.t = { desde: brData(inicio), saldos: {} };
+    else {
+      try {
+        const mud = await mudancasTiny(S.t.desde), sal = S.t.saldos || {};
+        for (const [sku, P] of Object.entries(mud)) {
+          const antes = sal[sku]; sal[sku] = P.s;
+          if (!(P.s <= 0) || (antes != null && !(antes > 0))) continue;
+          try {
+            const pr = (await tiny.chamar('produto.obter.php', { id: P.id })).produto || {}; await delay(1100);
+            if (pr.classe_produto === 'K' || pr.tipoVariacao === 'P' || pr.situacao === 'I') continue;   // kit / produto pai / inativo: não tem estoque próprio
+            await cartaoZerado('Lufe', P, 'Tiny'); R.cartoes++;
+          } catch (e) { R.erros.push(`Lufe ${P.sku}: ` + (e.response?.data?.message || e.message)); delete sal[sku]; }
+        }
+        S.t = { desde: brData(new Date(inicio.getTime() - 5 * 60e3)), saldos: sal };
+      } catch (e) { R.erros.push('Tiny: ' + e.message); }
+    }
+    gravarE(S);
+  } catch (e) { R.erros.push(e.message); }
+  finally { rodandoEst = false; }
+  R.fim = new Date().toISOString(); ultimaEst = R;
+  if (R.cartoes) console.log(`[trello-tarefas] ${R.cartoes} cartões de estoque zerado`);
+  return R;
+}
+
 module.exports = function init(app, { ml }) {
   app.get('/trello-tarefas', (req, res) => { const S = ler(); res.json({ configurado: trOk(), rodando, fase, erro, iniciado: S.iniciado || null, ultima: ultima || S.ultima || null,
     notas: Object.values(S.notas || {}).filter(x => x.card).slice(-20), videos: Object.values(S.anuncios || {}).filter(x => x.card).slice(-20) }); });
   // cartão avulso de vídeo para a Natasha: {name, desc}
   app.post('/trello-tarefas/video', async (req, res) => { try { const c = await trello('post', '/cards', { idList: LISTA_VID(), idMembers: NATASHA, pos: 'top', name: req.body.name, desc: req.body.desc || '' }); res.json({ id: c.id, url: c.shortUrl }); } catch (e) { res.status(500).json({ erro: e.response?.data?.message || e.message }); } });
+  app.get('/trello-tarefas/estoque', (req, res) => { const S = lerE(); res.json({ rodando: rodandoEst, ultima: ultimaEst, fotos: Object.fromEntries(Object.entries(S).map(([k, v]) => [k, { em: v.em || v.desde, itens: Object.keys(v.saldos || {}).length, zerados: Object.values(v.saldos || {}).filter(x => x <= 0).length }])) }); });
+  app.post('/trello-tarefas/estoque/rodar', async (req, res) => { try { res.json(await rodadaEstoque()); } catch (e) { res.status(500).json({ erro: e.message }); } });
   app.post('/trello-tarefas/rodar', async (req, res) => { try { res.json(await rodada(ml)); } catch (e) { res.status(500).json({ erro: e.message }); } });
   setTimeout(() => rodada(ml).catch(() => {}), 90e3).unref?.();
   setInterval(() => rodada(ml).catch(() => {}), 30 * 60e3).unref?.();
+  setTimeout(() => rodadaEstoque().catch(() => {}), 5 * 60e3).unref?.();
+  setInterval(() => rodadaEstoque().catch(() => {}), 60 * 60e3).unref?.();
 };
