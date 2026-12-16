@@ -20,7 +20,8 @@
   .t{overflow-x:auto;margin-top:8px}table{border-collapse:collapse;width:100%;font-size:12.5px}th{font-weight:600;color:#5b6675;text-align:left;padding:4px 8px}td{padding:5px 8px;border-top:1px solid #e3e8f0}.n{text-align:right;white-space:nowrap}
   input{font:inherit;width:84px;padding:3px 6px;border:1px solid #c5cfdd;border-radius:6px;background:#fff;color:#1f2733}`;
   const selo = m => !m ? '' : m.erro ? `<span class="m x">${esc(m.erro)}</span>` : `<span class="m ${cor(m.pct)}" title="${esc(conta(m))}">${P(m.pct)} · ${R(m.lucro)}</span>`;
-  const conta = m => `Preço ${R(m.preco ?? m.receita)} − custo ${R(m.custo)} − tarifa ${R(m.tarifa)} − frete ${R(m.frete)} − imposto ${R(m.imposto)} − insumos ${R(m.embalagem)}${m.rebate ? ' + rebate ' + R(m.rebate) : ''} = ${R(m.lucro)}`;
+  // conta da margem, uma parcela por linha (aparece ao passar o mouse)
+  const conta = m => [`Preço ${R(m.preco ?? m.receita)}`, `− custo ${R(m.custo)}`, `− tarifa ${R(m.tarifa)}`, `− frete ${R(m.frete)}`, `− imposto ${R(m.imposto)}`, `− insumos ${R(m.embalagem)}`, m.rebate ? `+ rebate ML ${R(m.rebate)}` : '', `= ${R(m.lucro)} (${P(m.pct)})`].filter(Boolean).join('\n');
 
   function htmlAnuncio(d, id) {
     if (!d) return '<span class="s">Calculando margem…</span>';
@@ -134,7 +135,9 @@
     for (const [row, ps] of linhas) {
       const fin = ps[1];
       let id = null;
-      for (let x = row; x && x !== document.body; x = x.parentElement) { const s = new Set(); for (const [el, i] of M) if (x.contains(el)) s.add(i); if (s.size === 1) { id = [...s][0]; break; } if (s.size > 1) break; }
+      // números de anúncio dentro da lista de promoções (links da "Nova proposta" etc.) não são o anúncio da linha
+      const lista = row.closest('[class*="promotion-list"]');
+      for (let x = lista ? lista.parentElement : row; x && x !== document.body; x = x.parentElement) { const s = new Set(); for (const [el, i] of M) if (x.contains(el) && !(lista && lista.contains(el))) s.add(i); if (s.size === 1) { id = [...s][0]; break; } if (s.size > 1) break; }
       if (!id) continue;
       feitos.add(id);
       const preco = L.num(fin.textContent), d = dados.promos.get(id);
@@ -174,7 +177,7 @@
       let h = pr.nextElementSibling?.localName === TAGV ? pr.nextElementSibling : null;
       if (!h) { h = document.createElement(TAGV); h.attachShadow({ mode: 'open' }); pr.after(h); }
       const v = JSON.stringify(d); if (h._v !== v) { h._v = v;
-        const conta = d && !d.erro && !d.cancelada ? `Venda ${R(d.receita)} − custo ${d.lucro == null ? '?' : R(d.custo)} − tarifa ${R(d.tarifa)} − frete ${R(d.frete)} − imposto ${R(d.imposto)} − insumos ${R(d.embalagem)}${d.rebate ? ' + rebate ' + R(d.rebate) : ''}${d.avisos?.length ? ' · Atenção: ' + d.avisos.join(' · ') : ''}` : '';
+        const conta = d && !d.erro && !d.cancelada ? [`Venda ${R(d.receita)}`, `− custo ${d.lucro == null ? '?' : R(d.custo)}`, `− tarifa ${R(d.tarifa)}`, `− frete ${R(d.frete)}`, `− imposto ${R(d.imposto)}`, `− insumos ${R(d.embalagem)}`, d.rebate ? `+ rebate ML ${R(d.rebate)}` : '', `= ${R(d.lucro)} (${P(d.pct)})`, d.avisos?.length ? 'Atenção: ' + d.avisos.join(' · ') : ''].filter(Boolean).join('\n') : '';
         h.shadowRoot.innerHTML = `<style>${CSSV}</style>` + (!d ? '<div class="x">margem…</div>' : d.erro ? `<div class="x">${esc(d.erro)}</div>` : d.cancelada ? '<div class="x">cancelada/devolvida</div>'
           : d.lucro == null ? '<div class="x">sem custo no ERP</div>'
           : `<div title="${esc(conta)}"><span class="l ${cor(d.pct)}">${R(d.lucro)}</span> <span class="p ${cor(d.pct)}">(${P(d.pct)})</span></div><div class="n">Margem de Contribuição</div>`); }

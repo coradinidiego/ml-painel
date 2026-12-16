@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Margem ML — promoções e vendas",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Mostra a margem de cada anúncio e de cada venda dentro das telas do Mercado Livre, com os custos do painel. Só mostra: não altera nada no ML.",
   "permissions": ["storage"],
   "host_permissions": ["https://*.mercadolivre.com.br/*", "https://zagodini-gestao.up.railway.app/*"],
