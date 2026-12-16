@@ -77,7 +77,9 @@
   // estilo igual ao do Mercado Turbo: embaixo do "Preço final", traço, margem em R$ grande e o % embaixo
   const CSSP = `:host{all:initial;display:block!important;margin:6px 0 2px;font:12px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#333}
   .t{width:64px;border-top:1px solid #d0d4da;margin:0 0 5px}.l{font-size:16px;font-weight:700}.p{font-size:12px;font-weight:600;margin-top:1px}
-  .n{font-size:9.5px;color:#8a8f98;margin-top:4px;max-width:120px;line-height:1.25}.r{color:#d2302c}.a{color:#b07a00}.v{color:#3a9b45}.V{color:#1d7a33}.x{color:#8a8f98;font-weight:400;font-size:12px}`;
+  .n{font-size:9.5px;color:#8a8f98;margin-top:4px;max-width:120px;line-height:1.25}.r{color:#d2302c}.a{color:#b07a00}.v{color:#3a9b45}.V{color:#1d7a33}.x{color:#8a8f98;font-weight:400;font-size:12px}
+  .k{font-size:11px;font-weight:700;margin-top:5px}.kg{color:#1d7a33}.kp{color:#b4501c}
+  .b{font-size:11px;line-height:1.35;padding:4px 7px;border-radius:6px;margin:0 0 6px;max-width:170px}.bg{background:#dcf5dd;color:#1d6b2a}.bp{background:#fff0e0;color:#8a4210}`;
   function titulo(re) {   // posição de um título de coluna na tela
     const w = document.createTreeWalker(document.body, 4);
     for (let n; (n = w.nextNode());) if (re.test(n.data)) { const r = n.parentElement?.getBoundingClientRect(); if (r && r.width) return r; }
@@ -121,7 +123,7 @@
     // números de anúncio de dentro das listas de promoções (botões Alterar/Melhorar/Participar) não são o anúncio da linha
     const MA = new Map([...M].filter(([el]) => !el.closest('[class*="promotion-list"],[class*="promotion-box"]')));
     const temMarca = x => { for (const [el] of MA) if (x.contains(el)) return true; return false; };
-    const linhas = new Map();
+    const linhas = new Map(), primeira = new Set();
     // tela de promoções do ML: cada linha (e a "Nova proposta") tem colunas com classe ...column__1 (promoção), __2 (desconto), __3 (preço final), __4 (você recebe)
     for (const c3 of document.querySelectorAll('[class*="promotion-box__column__3"]')) {
       const fin = folhas.find(p => c3.contains(p)); if (!fin) continue;
@@ -143,7 +145,7 @@
       if (!id) continue;
       feitos.add(id);
       const preco = L.num(fin.textContent), d = dados.promos.get(id);
-      let m;
+      let m, cat = '', topo = '';
       if (!d) m = { carregando: true }; else if (d.erro) m = { erro: d.erro };
       else {
         const txt = [...row.children].find(c => /column__1\b/.test(c.className))?.innerText || row.innerText || '', ops = d.opcoes || [];
@@ -152,14 +154,26 @@
         else if (!o && d.atual && Math.abs((d.precoAtual || 0) - preco) < 0.005) m = d.atual;
         else { const chave = id + '|' + preco + '|' + (o?.rebate || 0); m = margemPreco.get(chave) || { carregando: true };
           if (!margemPreco.has(chave) && !pedindoP.has(chave)) { pedindoP.add(chave); api('/ext/margem', { id, preco, rebate: o?.rebate || 0 }).then(r => { margemPreco.set(chave, r.erro ? { erro: r.erro } : r.m); pedindoP.delete(chave); desenhar(); }); } }
+        // catálogo: o que acontece com o catálogo neste preço
+        const C = d.catalogo;
+        const st = o && Math.abs(o.preco - preco) < 0.005 && o.catalogo ? o.catalogo
+          : C?.status === 'competing' && C.ptw ? (preco <= C.ptw + 0.001 ? 'passa a ganhar' : 'continua perdendo') : C?.status === 'winning' ? 'continua ganhando' : '';
+        if (st) cat = `<div class="k ${/ganh/.test(st) && !/perder/.test(st) ? 'kg' : 'kp'}">🏆 ${esc(st[0].toUpperCase() + st.slice(1))} o catálogo</div>`;
+        // na primeira linha do anúncio: situação do catálogo e o preço para ganhar
+        if (C && !primeira.has(id)) {
+          primeira.add(id);
+          if (C.status === 'winning') topo = '<div class="b bg">Catálogo: você está ganhando</div>';
+          else if (d.ganhar?.ptw) topo = `<div class="b bp">Catálogo: perdendo · ganha a <b>${R(d.ganhar.ptw)}</b>${d.ganhar.m ? ` (${R(d.ganhar.m.lucro)} · ${P(d.ganhar.m.pct)})` : ''}${d.ganhar.via ? `<br>entrando em “${esc(d.ganhar.via.nome)}” a ${R(d.ganhar.via.preco)}` : '<br>nenhuma promoção chega nesse preço'}</div>`;
+          else topo = '<div class="b bp">Catálogo: perdendo · o ML não informou o preço para ganhar</div>';
+        }
       }
       // fica logo depois do "Preço final" da linha (como no Mercado Turbo)
       let h = fin.nextElementSibling?.localName === TAGP ? fin.nextElementSibling : null;
       if (!h) { h = document.createElement(TAGP); h.attachShadow({ mode: 'open' }); fin.after(h); }
-      const v = JSON.stringify(m); if (h._v !== v) { h._v = v;
-        h.shadowRoot.innerHTML = `<style>${CSSP}</style><div class="t"></div>` + (m.carregando ? '<div class="x">margem…</div>'
+      const v = JSON.stringify(m) + cat + topo; if (h._v !== v) { h._v = v;
+        h.shadowRoot.innerHTML = `<style>${CSSP}</style><div class="t"></div>` + topo + (m.carregando ? '<div class="x">margem…</div>'
           : m.erro ? `<div class="x" title="${esc(m.erro)}">sem margem</div>`
-          : `<div title="${esc(conta(m))}"><div class="l ${cor(m.pct)}">${R(m.lucro)}</div><div class="p ${cor(m.pct)}">( ${P(m.pct)} )</div></div><div class="n">* Margem de contribuição com o custo do painel</div>`); }
+          : `<div title="${esc(conta(m))}"><div class="l ${cor(m.pct)}">${R(m.lucro)}</div><div class="p ${cor(m.pct)}">( ${P(m.pct)} )</div></div><div class="n">* Margem de contribuição com o custo do painel</div>`) + cat; }
       vivos.add(h);
     }
     return feitos;
