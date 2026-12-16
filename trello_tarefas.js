@@ -39,7 +39,7 @@ const trOk = () => !!(process.env.TRELLO_KEY && process.env.TRELLO_TOKEN);
 const trello = async (metodo, caminho, params = {}) => (await axios({ method: metodo, url: 'https://api.trello.com/1' + caminho,
   params: { key: process.env.TRELLO_KEY.trim(), token: process.env.TRELLO_TOKEN.trim(), ...params }, timeout: 20000 })).data;
 
-let rodando = false, ultima = null, erro = null;
+let rodando = false, ultima = null, erro = null, fase = '';
 
 async function blingGet(c, url, tent = 6) {
   for (let t = 0; t < tent; t++) {
@@ -131,8 +131,8 @@ async function rodada(ml) {
   const R = { inicio: new Date().toISOString(), notasNovas: 0, videosNovos: 0, erros: [] };
   try {
     let notas = [];
-    for (const idx of [0, 1]) { try { notas.push(...await notasBling(idx)); } catch (er) { R.erros.push('Bling ' + idx + ': ' + er.message); } }
-    try { notas.push(...await notasTiny()); } catch (er) { R.erros.push('Tiny: ' + er.message); }
+    for (const idx of [0, 1]) { fase = 'bling ' + idx; try { notas.push(...await notasBling(idx)); } catch (er) { R.erros.push('Bling ' + idx + ': ' + er.message); } }
+    fase = 'tiny'; try { notas.push(...await notasTiny()); } catch (er) { R.erros.push('Tiny: ' + er.message); }
     for (const n of notas) {
       if (S.notas[n.chave]) continue;
       if (primeira) { S.notas[n.chave] = { semCartao: true }; continue; }
@@ -140,7 +140,7 @@ async function rodada(ml) {
       catch (er) { R.erros.push(`NF ${n.numero}: ` + (er.response?.data?.message || er.message)); }
     }
     for (const e of EMP) {
-      let L = []; try { L = await anunciosML(ml, e); } catch (er) { R.erros.push('ML ' + e.nome + ': ' + er.message); continue; }
+      fase = 'ml ' + e.idx; let L = []; try { L = await anunciosML(ml, e); } catch (er) { R.erros.push('ML ' + e.nome + ': ' + er.message); continue; }
       for (const a of L) {
         if (S.anuncios[a.chave]) continue;
         if (primeira) { S.anuncios[a.chave] = 1; continue; }
@@ -157,7 +157,7 @@ async function rodada(ml) {
 }
 
 module.exports = function init(app, { ml }) {
-  app.get('/trello-tarefas', (req, res) => { const S = ler(); res.json({ configurado: trOk(), rodando, erro, iniciado: S.iniciado || null, ultima: ultima || S.ultima || null,
+  app.get('/trello-tarefas', (req, res) => { const S = ler(); res.json({ configurado: trOk(), rodando, fase, erro, iniciado: S.iniciado || null, ultima: ultima || S.ultima || null,
     notas: Object.values(S.notas || {}).filter(x => x.card).slice(-20), videos: Object.values(S.anuncios || {}).filter(x => x.card).slice(-20) }); });
   // cartão avulso de vídeo para a Natasha: {name, desc}
   app.post('/trello-tarefas/video', async (req, res) => { try { const c = await trello('post', '/cards', { idList: LISTA_VID(), idMembers: NATASHA, pos: 'top', name: req.body.name, desc: req.body.desc || '' }); res.json({ id: c.id, url: c.shortUrl }); } catch (e) { res.status(500).json({ erro: e.response?.data?.message || e.message }); } });
