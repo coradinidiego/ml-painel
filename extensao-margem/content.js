@@ -92,17 +92,36 @@
     return [...out];
   }
   // devolve os ids de anúncio que ganharam selo; o resto fica com a caixa
+  // elementos de preço "R$ 48,97" (o menor elemento com só o preço), fora das nossas marcas
+  function folhasPreco(raiz) {
+    const out = [], w = document.createTreeWalker(raiz, 4), vis = new Set();
+    for (let n; (n = w.nextNode());) {
+      if (!/\d,\d{2}/.test(n.data) || n.parentElement?.closest(TAGP + ',' + TAG + ',[data-margem-ml]')) continue;
+      let e = n.parentElement; for (let k = 0; k < 3 && e && !L.ehPreco(e.textContent); k++) e = e.parentElement;
+      if (!e || !L.ehPreco(e.textContent) || vis.has(e)) continue;
+      vis.add(e); out.push(e);
+    }
+    return out;
+  }
+  // devolve os ids de anúncio que ganharam selo; o resto fica com a caixa
+  // Cada linha de promoção tem 3 preços, nesta ordem: Desconto, Preço final, Você recebe.
+  // (os títulos das colunas não ficam alinhados com os valores, por isso não dá para usar a posição deles)
   function selosPromos(vivos) {
-    const feitos = new Set(), cF = titulo(/^\s*Pre[cç]o final\s*$/i), cR = titulo(/^\s*Voc[eê] recebe\s*$/i);
-    if (!cF || !cR) return feitos;
-    const finais = precosNaColuna(document.body, cF), receb = precosNaColuna(document.body, cR); if (!finais.length || !receb.length) return feitos;
-    const M = L.marcas(document, 'promos');
-    for (const e of receb) {
-      // a linha da promoção: sobe até achar o "Preço final" correspondente (e só um)
-      let row = null, fin = null;
-      for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) { const f = finais.filter(p => x.contains(p)); if (f.length === 1) { row = x; fin = f[0]; break; } if (f.length > 1) break; }
-      if (!fin) continue;
-      // o anúncio: sobe a partir da linha até achar exatamente um número de anúncio
+    const feitos = new Set();
+    if (!titulo(/^\s*Voc[eê] recebe\s*$/i)) return feitos;
+    const folhas = folhasPreco(document.body); if (!folhas.length) return feitos;
+    const M = L.marcas(document, 'promos'), temMarca = x => { for (const [el] of M) if (x.contains(el)) return true; return false; };
+    const linhas = new Map();
+    for (const f of folhas) {
+      for (let x = f.parentElement; x && x !== document.body; x = x.parentElement) {
+        if (temMarca(x)) break;   // passou da linha: chegou no bloco do anúncio
+        const dentro = folhas.filter(p => x.contains(p));
+        if (dentro.length === 3) { linhas.set(x, dentro); break; }
+        if (dentro.length > 3) break;
+      }
+    }
+    for (const [row, ps] of linhas) {
+      const fin = ps[1], e = ps[2];
       let id = null;
       for (let x = row; x && x !== document.body; x = x.parentElement) { const s = new Set(); for (const [el, i] of M) if (x.contains(el)) s.add(i); if (s.size === 1) { id = [...s][0]; break; } if (s.size > 1) break; }
       if (!id) continue;
