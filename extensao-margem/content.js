@@ -117,7 +117,10 @@
     const feitos = new Set();
     if (!titulo(/^\s*Voc[eê] recebe\s*$/i)) return feitos;
     const folhas = folhasPreco(document.body); if (!folhas.length) return feitos;
-    const M = L.marcas(document, 'promos'), temMarca = x => { for (const [el] of M) if (x.contains(el)) return true; return false; };
+    const M = L.marcas(document, 'promos');
+    // números de anúncio de dentro das listas de promoções (botões Alterar/Melhorar/Participar) não são o anúncio da linha
+    const MA = new Map([...M].filter(([el]) => !el.closest('[class*="promotion-list"],[class*="promotion-box"]')));
+    const temMarca = x => { for (const [el] of MA) if (x.contains(el)) return true; return false; };
     const linhas = new Map();
     // tela de promoções do ML: cada linha (e a "Nova proposta") tem colunas com classe ...column__1 (promoção), __2 (desconto), __3 (preço final), __4 (você recebe)
     for (const c3 of document.querySelectorAll('[class*="promotion-box__column__3"]')) {
@@ -136,8 +139,7 @@
       const fin = ps[1];
       let id = null;
       // números de anúncio dentro da lista de promoções (links da "Nova proposta" etc.) não são o anúncio da linha
-      const lista = row.closest('[class*="promotion-list"]');
-      for (let x = lista ? lista.parentElement : row; x && x !== document.body; x = x.parentElement) { const s = new Set(); for (const [el, i] of M) if (x.contains(el) && !(lista && lista.contains(el))) s.add(i); if (s.size === 1) { id = [...s][0]; break; } if (s.size > 1) break; }
+      for (let x = row; x && x !== document.body; x = x.parentElement) { const s = new Set(); for (const [el, i] of MA) if (x.contains(el)) s.add(i); if (s.size === 1) { id = [...s][0]; break; } if (s.size > 1) break; }
       if (!id) continue;
       feitos.add(id);
       const preco = L.num(fin.textContent), d = dados.promos.get(id);
@@ -228,7 +230,7 @@
     bal.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px'; bal.style.top = (r.bottom + b.height + 14 < innerHeight ? r.bottom + 6 : Math.max(8, r.top - b.height - 6)) + 'px';
   };
   function idDoCampo(inp) {   // anúncio da linha; em janela/painel lateral sem número, o último anúncio em que você clicou
-    for (let x = inp; x && x !== document.body; x = x.parentElement) { const s = new Set(L.marcas(x, 'promos').values()); if (s.size === 1) return { id: [...s][0], certo: true }; if (s.size > 1) return null; }
+    for (let x = inp; x && x !== document.body; x = x.parentElement) { const s = new Set([...L.marcas(x, 'promos')].filter(([el]) => !el.closest('[class*="promotion-list"],[class*="promotion-box"]')).map(([, i]) => i)); if (s.size === 1) return { id: [...s][0], certo: true }; if (s.size > 1) return null; }
     return ultimoId ? { id: ultimoId, certo: false } : null;
   }
   let tmB, vezB = 0;
@@ -251,7 +253,7 @@
   document.addEventListener('focusin', ev => { if (ev.target?.tagName === 'INPUT') digitou(ev.target); }, true);
   document.addEventListener('focusout', () => { vezB++; clearTimeout(tmB); balao(); }, true);
   addEventListener('scroll', () => balao(), { capture: true, passive: true });
-  document.addEventListener('pointerdown', ev => { if (modoTela() !== 'promos') return; for (let x = ev.target; x && x !== document.body; x = x.parentElement) { const s = new Set(L.marcas(x, 'promos').values()); if (s.size === 1) { ultimoId = [...s][0]; return; } if (s.size > 1) return; } }, true);
+  document.addEventListener('pointerdown', ev => { if (modoTela() !== 'promos') return; for (let x = ev.target; x && x !== document.body; x = x.parentElement) { const s = new Set([...L.marcas(x, 'promos')].filter(([el]) => !el.closest('[class*="promotion-list"],[class*="promotion-box"]')).map(([, i]) => i)); if (s.size === 1) { ultimoId = [...s][0]; return; } if (s.size > 1) return; } }, true);
 
   // ── diagnóstico para o Claude acertar a leitura da tela: só a estrutura; nomes e textos vão mascarados ──
   function diagnostico() {
