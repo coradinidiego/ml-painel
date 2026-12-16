@@ -438,9 +438,12 @@ async function calcular(empKey, ini, fim) {
         // TikTok: venda líquida e taxas do repasse real (o Bling só estima 20% e ignora serviço/afiliado e desconto do vendedor)
         let rec = receita; const tk = canal === 'TikTok' ? TK[String(p.numeroLoja || '')] : null;
         if (tk && typeof tk.venda === 'number') { rec = r2(tk.venda * prop); t = { comissao: Math.abs(tk.taxas || 0) * prop, taxa: 0, frete: Math.abs(tk.frete || 0) * prop, origem: tk.status === 'liquidado' ? 'TikTok (repasse real)' : 'TikTok (estimativa do TikTok, aguardando liquidação)' }; }
+        // TikTok: venda estornada e produto devolvido → fica só o que o TikTok descontou (taxas), sem custo do produto
+        const devTk = !!(tk && tk.devolvido);
+        if (tk && tk.obs) t.origem += ' — ' + tk.obs;
         add({ empresa: E.nome, canal, data: (p.data || '').slice(0, 10), pedido: p.numero, pedidoCanal: p.numeroLoja || '', situacao: nomeSit || (p.situacao?.valor ?? ''),
-          cliente: p.contato?.nome || '', sku, descricao: it.descricao || '', qtd: q, precoUn: r2(pu), receita: rec, custoUn: cu, origemCusto,
-          cmv: (cu || 0) * q, comissao: t.comissao, taxa: t.taxa, frete: t.frete, imposto: rec * aliq, embalagem: i === 0 ? emb : 0, origemTaxa: t.origem, _valPed: valPed });
+          cliente: p.contato?.nome || '', sku, descricao: it.descricao || '', qtd: q, precoUn: r2(pu), receita: rec, custoUn: devTk ? 0 : cu, origemCusto: devTk ? 'devolvido (voltou ao estoque)' : origemCusto,
+          cmv: devTk ? 0 : (cu || 0) * q, comissao: t.comissao, taxa: t.taxa, frete: t.frete, imposto: rec * aliq, embalagem: i === 0 ? emb : 0, origemTaxa: t.origem, _valPed: valPed });
       });
     }
   } else {
@@ -619,7 +622,7 @@ router.post('/tiktok-real', express.json({ limit: '2mb' }), (req, res) => {
   for (const [id, v] of Object.entries(req.body?.pedidos || {})) {
     if (!/^\d{15,20}$/.test(id) || typeof v?.venda !== 'number') continue;
     if (T[id]?.status === 'liquidado' && v.status !== 'liquidado') continue;   // estimativa não sobrescreve o que já liquidou
-    T[id] = { venda: v.venda, frete: Number(v.frete) || 0, taxas: Number(v.taxas) || 0, liquido: Number(v.liquido) || 0, status: v.status === 'liquidado' ? 'liquidado' : 'estimado', data: v.data || null, demonstrativo: v.demonstrativo || null, em: new Date().toISOString() }; n++;
+    T[id] = { venda: v.venda, frete: Number(v.frete) || 0, taxas: Number(v.taxas) || 0, liquido: Number(v.liquido) || 0, status: v.status === 'liquidado' ? 'liquidado' : 'estimado', data: v.data || null, demonstrativo: v.demonstrativo || null, devolvido: !!v.devolvido, obs: v.obs || null, em: new Date().toISOString() }; n++;
   }
   try { fs.writeFileSync(ARQ_TKREAL, JSON.stringify(T)); res.json({ ok: true, gravados: n, total: Object.keys(T).length }); } catch (e) { res.status(500).json({ erro: e.message }); }
 });
