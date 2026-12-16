@@ -118,7 +118,12 @@
     const folhas = folhasPreco(document.body); if (!folhas.length) return feitos;
     const M = L.marcas(document, 'promos'), temMarca = x => { for (const [el] of M) if (x.contains(el)) return true; return false; };
     const linhas = new Map();
-    for (const f of folhas) {
+    // tela de promoções do ML: cada linha (e a "Nova proposta") tem colunas com classe ...column__1 (promoção), __2 (desconto), __3 (preço final), __4 (você recebe)
+    for (const c3 of document.querySelectorAll('[class*="promotion-box__column__3"]')) {
+      const fin = folhas.find(p => c3.contains(p)); if (!fin) continue;
+      linhas.set(c3.parentElement, [null, fin]);
+    }
+    if (!linhas.size) for (const f of folhas) {
       for (let x = f.parentElement; x && x !== document.body; x = x.parentElement) {
         if (temMarca(x)) break;   // passou da linha: chegou no bloco do anúncio
         const dentro = folhas.filter(p => x.contains(p));
@@ -136,7 +141,7 @@
       let m;
       if (!d) m = { carregando: true }; else if (d.erro) m = { erro: d.erro };
       else {
-        const txt = row.innerText || '', ops = d.opcoes || [];
+        const txt = [...row.children].find(c => /column__1\b/.test(c.className))?.innerText || row.innerText || '', ops = d.opcoes || [];
         const o = ops.filter(o => o.nome && txt.includes(o.nome)).sort((a, b) => b.nome.length - a.nome.length)[0] || ops.find(o => Math.abs(o.preco - preco) < 0.005);
         if (o && Math.abs(o.preco - preco) < 0.005 && o.m) m = o.m;
         else if (!o && d.atual && Math.abs((d.precoAtual || 0) - preco) < 0.005) m = d.atual;
