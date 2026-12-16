@@ -102,15 +102,15 @@ async function cartaoNota(n) {
 }
 
 // ── 2) anúncios novos no ML → vídeo ─────────────────────────────────────────
-async function anunciosML(ml, e) {
+async function anunciosML(ml, e, vistos) {
   const ids = [];
   for (let off = 0; off < 3000; off += 100) {
     const r = await ml(e.idx, `/users/${e.uid}/items/search`, { status: 'active', limit: 100, offset: off, order: 'start_time_desc' });
     ids.push(...(r.results || [])); if (!(r.results || []).length || ids.length >= (r.paging?.total || 0)) break;
   }
-  const out = [];
-  for (let i = 0; i < ids.length; i += 20) {
-    const d = await ml(e.idx, '/items', { ids: ids.slice(i, i + 20).join(','), attributes: 'id,title,user_product_id,seller_custom_field,attributes,permalink,date_created' });
+  const out = [], novos = ids.filter(id => !vistos[id]);   // só detalha anúncio que ainda não foi visto
+  for (let i = 0; i < novos.length; i += 20) {
+    const d = await ml(e.idx, '/items', { ids: novos.slice(i, i + 20).join(','), attributes: 'id,title,user_product_id,seller_custom_field,attributes,permalink,date_created' });
     for (const x of d || []) { const b = x.body; if (!b) continue;
       const sku = b.seller_custom_field || ((b.attributes || []).find(a => a.id === 'SELLER_SKU') || {}).value_name || '';
       out.push({ chave: `${e.idx}:${b.user_product_id || b.id}`, id: b.id, titulo: b.title, sku, link: b.permalink, criado: b.date_created }); }
@@ -126,7 +126,7 @@ async function cartaoVideo(e, a) {
 async function rodada(ml) {
   if (rodando || !trOk()) return;
   rodando = true; erro = null;
-  const S = ler(); S.notas = S.notas || {}; S.anuncios = S.anuncios || {};
+  const S = ler(); S.notas = S.notas || {}; S.anuncios = S.anuncios || {}; S.itens = S.itens || {};
   const primeira = !S.iniciado;
   const R = { inicio: new Date().toISOString(), notasNovas: 0, videosNovos: 0, erros: [] };
   try {
@@ -140,12 +140,13 @@ async function rodada(ml) {
       catch (er) { R.erros.push(`NF ${n.numero}: ` + (er.response?.data?.message || er.message)); }
     }
     for (const e of EMP) {
-      fase = 'ml ' + e.idx; let L = []; try { L = await anunciosML(ml, e); } catch (er) { R.erros.push('ML ' + e.nome + ': ' + er.message); continue; }
+      fase = 'ml ' + e.idx; let L = []; try { L = await anunciosML(ml, e, S.itens); } catch (er) { R.erros.push('ML ' + e.nome + ': ' + er.message); continue; }
       for (const a of L) {
+        S.itens[a.id] = 1;
         if (S.anuncios[a.chave]) continue;
         if (primeira) { S.anuncios[a.chave] = 1; continue; }
         try { S.anuncios[a.chave] = { card: await cartaoVideo(e, a), em: new Date().toISOString(), id: a.id }; R.videosNovos++; gravar(S); }
-        catch (er) { R.erros.push(`Vídeo ${a.id}: ` + (er.response?.data?.message || er.message)); }
+        catch (er) { delete S.itens[a.id]; R.erros.push(`Vídeo ${a.id}: ` + (er.response?.data?.message || er.message)); }
       }
     }
     if (primeira && !R.erros.length) S.iniciado = new Date().toISOString();
