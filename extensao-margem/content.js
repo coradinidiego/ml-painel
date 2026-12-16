@@ -79,7 +79,7 @@
   .t{width:64px;border-top:1px solid #d0d4da;margin:0 0 5px}.l{font-size:16px;font-weight:700}.p{font-size:12px;font-weight:600;margin-top:1px}
   .n{font-size:9.5px;color:#8a8f98;margin-top:4px;max-width:120px;line-height:1.25}.r{color:#d2302c}.a{color:#b07a00}.v{color:#3a9b45}.V{color:#1d7a33}.x{color:#8a8f98;font-weight:400;font-size:12px}
   .k{font-size:11px;font-weight:700;margin-top:5px}.kg{color:#1d7a33}.kp{color:#b4501c}
-  .b{font-size:11px;line-height:1.35;padding:4px 7px;border-radius:6px;margin:0 0 6px;max-width:170px}.bg{background:#dcf5dd;color:#1d6b2a}.bp{background:#fff0e0;color:#8a4210}`;
+  .b{font-size:10.5px;line-height:1.3;padding:3px 6px;border-radius:5px;margin:0 0 5px;display:inline-block;white-space:nowrap}.b .s{font-size:10px;opacity:.85}.b .r,.b .a,.b .v,.b .V{font-weight:700}.bg{background:#dcf5dd;color:#1d6b2a}.bp{background:#fff0e0;color:#8a4210}`;
   function titulo(re) {   // posição de um título de coluna na tela
     const w = document.createTreeWalker(document.body, 4);
     for (let n; (n = w.nextNode());) if (re.test(n.data)) { const r = n.parentElement?.getBoundingClientRect(); if (r && r.width) return r; }
@@ -129,14 +129,6 @@
       const fin = folhas.find(p => c3.contains(p)); if (!fin) continue;
       linhas.set(c3.parentElement, [null, fin]);
     }
-    if (!linhas.size) for (const f of folhas) {
-      for (let x = f.parentElement; x && x !== document.body; x = x.parentElement) {
-        if (temMarca(x)) break;   // passou da linha: chegou no bloco do anúncio
-        const dentro = folhas.filter(p => x.contains(p));
-        if (dentro.length === 3) { linhas.set(x, dentro); break; }
-        if (dentro.length > 3) break;
-      }
-    }
     for (const [row, ps] of linhas) {
       const fin = ps[1];
       let id = null;
@@ -158,13 +150,14 @@
         const C = d.catalogo;
         const st = o && Math.abs(o.preco - preco) < 0.005 && o.catalogo ? o.catalogo
           : C?.status === 'competing' && C.ptw ? (preco <= C.ptw + 0.001 ? 'passa a ganhar' : 'continua perdendo') : C?.status === 'winning' ? 'continua ganhando' : '';
-        if (st) cat = `<div class="k ${/ganh/.test(st) && !/perder/.test(st) ? 'kg' : 'kp'}">🏆 ${esc(st[0].toUpperCase() + st.slice(1))} o catálogo</div>`;
+        const curto = { 'passa a ganhar': 'ganha o catálogo', 'continua ganhando': 'segue ganhando', 'continua perdendo': 'perde o catálogo', 'pode perder': 'pode perder' }[st] || st;
+        if (st) cat = `<div class="k ${/ganh/.test(st) && !/perder/.test(st) ? 'kg' : 'kp'}">🏆 ${esc(curto)}</div>`;
         // na primeira linha do anúncio: situação do catálogo e o preço para ganhar
         if (C && !primeira.has(id)) {
           primeira.add(id);
-          if (C.status === 'winning') topo = '<div class="b bg">Catálogo: você está ganhando</div>';
-          else if (d.ganhar?.ptw) topo = `<div class="b bp">Catálogo: perdendo · ganha a <b>${R(d.ganhar.ptw)}</b>${d.ganhar.m ? ` (${R(d.ganhar.m.lucro)} · ${P(d.ganhar.m.pct)})` : ''}${d.ganhar.via ? `<br>entrando em “${esc(d.ganhar.via.nome)}” a ${R(d.ganhar.via.preco)}` : '<br>nenhuma promoção chega nesse preço'}</div>`;
-          else topo = '<div class="b bp">Catálogo: perdendo · o ML não informou o preço para ganhar</div>';
+          if (C.status === 'winning') topo = '<div class="b bg">🏆 Ganhando o catálogo</div>';
+          else if (d.ganhar?.ptw) topo = `<div class="b bp" title="${esc(d.ganhar.via ? `Para ganhar: entrar em “${d.ganhar.via.nome}” a ${R(d.ganhar.via.preco)}` : 'Nenhuma promoção disponível chega nesse preço')}">🏆 Ganha a <b>${R(d.ganhar.ptw)}</b>${d.ganhar.m ? ` <span class="${cor(d.ganhar.m.pct)}">${P(d.ganhar.m.pct)}</span>` : ''}${d.ganhar.via ? `<br><span class="s">via ${esc(d.ganhar.via.nome)}</span>` : '<br><span class="s">nenhuma promo chega</span>'}</div>`;
+          else topo = '<div class="b bp">🏆 Perdendo o catálogo</div>';
         }
       }
       // fica logo depois do "Preço final" da linha (como no Mercado Turbo)
