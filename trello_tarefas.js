@@ -159,6 +159,8 @@ async function rodada(ml) {
 module.exports = function init(app, { ml }) {
   app.get('/trello-tarefas', (req, res) => { const S = ler(); res.json({ configurado: trOk(), rodando, erro, iniciado: S.iniciado || null, ultima: ultima || S.ultima || null,
     notas: Object.values(S.notas || {}).filter(x => x.card).slice(-20), videos: Object.values(S.anuncios || {}).filter(x => x.card).slice(-20) }); });
+  // cartão avulso de vídeo para a Natasha: {name, desc}
+  app.post('/trello-tarefas/video', async (req, res) => { try { const c = await trello('post', '/cards', { idList: LISTA_VID(), idMembers: NATASHA, pos: 'top', name: req.body.name, desc: req.body.desc || '' }); res.json({ id: c.id, url: c.shortUrl }); } catch (e) { res.status(500).json({ erro: e.response?.data?.message || e.message }); } });
   app.post('/trello-tarefas/rodar', async (req, res) => { try { res.json(await rodada(ml)); } catch (e) { res.status(500).json({ erro: e.message }); } });
   setTimeout(() => rodada(ml).catch(() => {}), 90e3).unref?.();
   setInterval(() => rodada(ml).catch(() => {}), 30 * 60e3).unref?.();
