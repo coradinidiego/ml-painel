@@ -67,7 +67,7 @@ async function rodada(mlReq, { enviar }) {
       const x = { ...v, ...(await notaTiny(v).catch(e => ({ erro: e.message }))) };
       if (!x.erro && enviar) {
         try {
-          const xml = (await tiny.chamar('nota.fiscal.obter.xml.php', { id: x.idNf }))?.xml_nfe; await delay(1100);
+          const xml = await tiny.xmlNota(x.idNf); await delay(1100);
           if (!xml) throw new Error('Tiny não devolveu o XML');
           const fd = new FormData();
           fd.append('fiscal_document', new Blob([xml], { type: 'text/xml' }), `NFe${x.nf}.xml`);
@@ -91,6 +91,12 @@ module.exports = function init(app, { mlReq }) {
   app.post('/nf-ml/simular', async (req, res) => {
     if (!admin(req, res)) return;
     try { res.json(await rodada(mlReq, { enviar: false })); } catch (e) { res.status(500).json({ erro: e.message }); }
+  });
+  // teste: baixa o XML de uma nota no Tiny (não envia nada ao ML)
+  app.post('/nf-ml/testar-xml', require('express').json(), async (req, res) => {
+    if (!admin(req, res)) return;
+    try { const x = await tiny.xmlNota(req.body?.idNf); res.json({ ok: true, tamanho: x.length, inicio: x.slice(0, 160), chave: (x.match(/Id="NFe(\d{44})"/) || [])[1] || null, protocolo: /<protNFe/.test(x) }); }
+    catch (e) { res.status(500).json({ erro: e.message }); }
   });
   // uma vez por noite, entre 02:00 e 05:00 (Brasília)
   setInterval(() => {

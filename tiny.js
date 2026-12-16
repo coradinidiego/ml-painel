@@ -167,4 +167,24 @@ async function main() {
 }
 
 if (require.main === module) main().catch(e => { console.error('ERRO:', e.message); process.exit(1); });
-module.exports = { chamar, listarPedidos, obterPedido, custosPorSku };
+// XML da NF-e autorizada. Este método do Tiny responde em XML (não em JSON): <retorno>…<xml_nfe><nfeProc>…</nfeProc></xml_nfe></retorno>
+async function xmlNota(id, tentativas = 6) {
+  if (!TOKEN) throw new Error('TINY_LUFE_TOKEN não definido no .env');
+  for (let t = 0; t < tentativas; t++) {
+    let r;
+    try {
+      r = await axios.post(`${BASE}/nota.fiscal.obter.xml.php`, new URLSearchParams({ token: TOKEN, id: String(id) }).toString(),
+        { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 30000, responseType: 'text', transformResponse: x => x });
+    } catch (e) { if (t < tentativas - 1) { await delay(5000 * (t + 1)); continue; } throw e; }
+    let txt = String(r.data || '');
+    const cdata = txt.match(/<!\[CDATA\[([\s\S]*?)\]\]>/); if (cdata) txt = cdata[1];
+    const proc = txt.match(/<nfeProc[\s\S]*<\/nfeProc>/) || txt.match(/<NFe[\s>][\s\S]*<\/NFe>/);
+    if (proc) return (/^<\?xml/.test(proc[0]) ? '' : '<?xml version="1.0" encoding="UTF-8"?>') + proc[0];
+    const cod = (txt.match(/<codigo_erro>(\d+)<\/codigo_erro>/) || [])[1];
+    if (cod === '6' && t < tentativas - 1) { await delay(15000 * Math.pow(2, t)); continue; }
+    const erro = (txt.match(/<erro>([\s\S]*?)<\/erro>/) || [])[1];
+    throw new Error(`Tiny nota.fiscal.obter.xml.php: ${erro || 'resposta sem XML da nota'} ${erro ? '' : txt.slice(0, 200)}`.trim());
+  }
+}
+
+module.exports = { chamar, listarPedidos, obterPedido, custosPorSku, xmlNota };
