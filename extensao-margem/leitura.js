@@ -58,7 +58,7 @@
     }
     return null;
   }
-  const ehPreco = t => /^R\$\s?\d{1,3}(\.\d{3})*,\d{2}$/.test(String(t || '').replace(/\s+/g, ' ').trim());
+  const ehPreco = t => /^R\$\s?\d{1,3}(\.\d{3})*(,\d{2})?$/.test(String(t || '').replace(/\s+/g, ' ').trim());
   g.MargemLeitura = { num, idsAnuncio, idsVenda, marcas, linhas, tipoCampo, ehPreco };
   if (typeof module !== 'undefined') module.exports = g.MargemLeitura;
 })(typeof window !== 'undefined' ? window : globalThis);
