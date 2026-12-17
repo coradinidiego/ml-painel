@@ -228,6 +228,13 @@ module.exports = function (app) {
       res.send(pdf);
     } catch (e) { res.status(500).send('Erro ao gerar o relatório: ' + e.message); }
   });
+  // manda o PDF no Telegram do Diego: POST /relatorio/tiktok/enviar?mes=AAAA-MM
+  app.post('/relatorio/tiktok/enviar', async (req, res) => {
+    if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
+    const m = String(req.query.mes || ''); if (!/^\d{4}-\d{2}$/.test(m)) return res.status(400).json({ erro: 'mes=AAAA-MM' });
+    try { const pdf = await gerar(m); res.json({ ok: true, r: await require('./telegram').sendTelegramDocument(pdf, `Participacao TikTok ${m}.pdf`, 'Participação TikTok — ' + nomeMes(m)) }); }
+    catch (e) { res.status(500).json({ erro: e.message }); }
+  });
 };
 module.exports.gerar = gerar;
 module.exports._pdf = gerarPDF;
