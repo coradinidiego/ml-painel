@@ -259,7 +259,6 @@ module.exports = (app, fontes) => {
   FONTES = fontes || {};
   for (const i of [0, 1, 2]) P[i] = ler(arq(i), null);
   const quem = req => req.usuario?.email || 'local';
-  app.get('/medidas', (req, res) => res.sendFile(path.join(__dirname, 'medidas.html')));
   app.get('/medidas/dados', (req, res) => { const i = +req.query.emp || 0; res.json({ ...(ST[i] || {}), dados: P[i], decisoes: ler(ARQ_DEC, {})[i] || {} }); });
   app.post('/medidas/rodar', require('express').json(), (req, res) => { const i = +req.body?.emp || 0; if (!EMPS[i]) return res.status(400).json({ erro: 'empresa' }); rodar(i).catch(() => {}); res.json({ ok: true }); });
   app.post('/medidas/decidir', require('express').json(), (req, res) => {
