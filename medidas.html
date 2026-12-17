@@ -1,0 +1,75 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Medidas</title><style>
+body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f0f2f5;color:#1a1a2e}
+.top{background:#0d1b2a;color:#fff;padding:14px 24px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.top a{color:#ffd60a;font-size:13px}
+.box{background:#fff;border:1px solid #e6e6e6;border-radius:12px;padding:14px 18px;margin:14px auto;max-width:1500px;overflow-x:auto}
+select,input,button{padding:7px 9px;border:1px solid #ccc;border-radius:8px;font-size:13px}button{background:#0d1b2a;color:#fff;border:none;cursor:pointer;font-weight:600}button:disabled{opacity:.5}
+button.sec{background:#f4f5f7;color:#222;border:1px solid #ddd;font-weight:500}
+.cards{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.card{flex:1;min-width:140px;border:1px solid #eee;border-radius:10px;padding:9px 12px;font-size:12px;color:#666;cursor:pointer}.card b{display:block;font-size:19px;color:#1a1a2e;margin-top:2px}.card.on{border-color:#0d1b2a;background:#f7f9fc}
+table{width:100%;border-collapse:collapse;font-size:12.5px}td,th{padding:6px 7px;border-bottom:1px solid #f1f1f1;text-align:left;vertical-align:top}th{position:sticky;top:0;background:#fafafa;font-weight:600}
+tr.it{cursor:pointer}tr.it:hover td{background:#f7f9fc}
+.m{white-space:nowrap;font-variant-numeric:tabular-nums}.m small{color:#888}.dif{background:#ffebee;color:#b71c1c;border-radius:5px;padding:1px 4px}.ok{background:#e8f5e9;color:#1b5e20;border-radius:5px;padding:1px 4px}
+.tag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:600}.t-dif{background:#c62828;color:#fff}.t-dec{background:#1565c0;color:#fff}.t-fim{background:#2e7d32;color:#fff}
+.det{background:#fbfcfe;border:1px solid #e3e8f0;border-radius:10px;padding:12px;margin:4px 0 10px}
+.det h4{margin:4px 0 8px;font-size:13px}.fontes td{padding:4px 8px}.form{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:10px 0}.form label{font-size:11.5px;color:#555;display:flex;flex-direction:column;gap:3px}.form input{width:80px}.form input.obs{width:260px}
+.ap{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12.5px;margin-top:6px}
+small{color:#888}.msg{font-size:12.5px;margin:6px 0}
+</style></head><body>
+<div class="top"><b style="font-size:17px">📏 Medidas</b><a href="/painel.html">← voltar ao painel</a>
+<select id="emp"><option value="0">Zagodini</option><option value="1">Com Amor de Mãe</option><option value="2">Lufe</option></select>
+<button id="rodar">Atualizar levantamento</button><span id="fase" style="font-size:12.5px;color:#ddd"></span></div>
+<div class="box">
+<div style="font-size:12.5px;color:#555">Peso (g) e caixa (cm) de cada SKU no ERP e nos sites. Em vermelho, o que está diferente. Clique no item, escolha a medida certa (de um dos sites ou medindo o produto embalado) e aplique onde estiver errado. Para comparar, a caixa é lida do maior para o menor lado (cada site usa uma ordem).</div>
+<div class="cards" id="cards"></div>
+<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="busca" placeholder="buscar SKU ou nome" style="width:240px"><small id="cont"></small></div>
+<div id="lista"></div></div>
+<script>
+const $=s=>document.querySelector(s); let D=null, DEC={}, filtro='dif', aberto=null;
+const CAN=[['erp','ERP'],['ml','Mercado Livre'],['shopee','Shopee'],['shein','SHEIN'],['amazon','Amazon']];
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ord=m=>[m.c,m.l,m.a].map(x=>x||0).sort((a,b)=>b-a);
+const vazia=m=>!m||(!m.peso&&!m.c&&!m.l&&!m.a);
+function difere(x,y){ if(vazia(x)||vazia(y)) return false; if(x.peso&&y.peso){const d=Math.abs(x.peso-y.peso); if(d>30&&d/Math.max(x.peso,y.peso)>0.10) return true;} const a=ord(x),b=ord(y); return a.some((v,i)=>v&&b[i]&&Math.abs(v-b[i])>1); }
+const fm=m=>vazia(m)?'<small>—</small>':`${m.peso?m.peso+' g':'<small>sem peso</small>'} <small>·</small> ${[m.c,m.l,m.a].map(x=>x??'?').join('×')}`;
+const lista=(it,c)=>c==='erp'?(it.erp?[it.erp]:[]):(it[c]||[]);
+async function carregar(){ const r=await fetch('/medidas/dados?emp='+$('#emp').value).then(r=>r.json()); D=r.dados; DEC=r.decisoes||{}; $('#fase').textContent=r.rodando?('⏳ '+(r.fase||'')):(D?'levantado em '+new Date(D.em).toLocaleString('pt-BR'):'sem levantamento: clique em Atualizar'); $('#rodar').disabled=!!r.rodando; if(r.erros&&Object.keys(r.erros).length) $('#fase').textContent+=' · erros: '+Object.entries(r.erros).map(([k,v])=>k+': '+v).join(' | '); desenhar(); if(r.rodando) setTimeout(carregar,5000); }
+function situacao(it){ const d=DEC[it.sku]; if(d){ const ref={peso:d.peso,c:d.c,l:d.l,a:d.a}; const errados=CAN.filter(([c])=>lista(it,c).some(m=>difere(m,ref))); return errados.length?'dec':'fim'; } return it.diferente?'dif':'igual'; }
+function desenhar(){
+ if(!D){$('#lista').innerHTML='';$('#cards').innerHTML='';return;}
+ const its=Object.values(D.itens); const cont={dif:0,dec:0,fim:0,igual:0}; its.forEach(i=>cont[situacao(i)]++);
+ $('#cards').innerHTML=[['dif','Diferentes (a analisar)',cont.dif],['dec','Medida escolhida, falta aplicar',cont.dec],['fim','Corrigidos',cont.fim],['igual','Iguais em todos',cont.igual],['todos','Todos',its.length]].map(([k,t,v])=>`<div class="card ${filtro===k?'on':''}" onclick="filtro='${k}';desenhar()">${t}<b>${v}</b></div>`).join('');
+ const b=$('#busca').value.trim().toUpperCase();
+ const L=its.filter(i=>(filtro==='todos'||situacao(i)===filtro)&&(!b||i.sku.includes(b)||(i.nome||'').toUpperCase().includes(b))).sort((a,c)=>c.vendas-a.vendas||a.sku.localeCompare(c.sku));
+ $('#cont').textContent=L.length+' itens (ordenados por vendas nos últimos 90 dias)';
+ $('#lista').innerHTML=`<table><tr><th>SKU</th><th>Produto</th><th>Vendas 90d</th>${CAN.map(([,n])=>`<th>${n}</th>`).join('')}<th>TikTok</th><th></th></tr>${L.slice(0,400).map(linha).join('')}</table>`+(L.length>400?'<small>mostrando 400; use a busca</small>':'');
+}
+function linha(it){
+ const d=DEC[it.sku], ref=d?{peso:d.peso,c:d.c,l:d.l,a:d.a}:(it.erp&&!vazia(it.erp)?it.erp:null), s=situacao(it);
+ const cel=c=>{const ms=lista(it,c); if(!ms.length) return '<small>—</small>'; return ms.map(m=>`<div class="m"><span class="${ref&&m!==ref&&difere(m,ref)?'dif':''}">${fm(m)}</span></div>`).join('');};
+ const tg=s==='dif'?'<span class="tag t-dif">diferente</span>':s==='dec'?'<span class="tag t-dec">aplicar</span>':s==='fim'?'<span class="tag t-fim">ok</span>':'';
+ return `<tr class="it" onclick="abrir('${esc(it.sku)}')"><td><b>${esc(it.sku)}</b><br>${tg}</td><td>${esc(it.nome)}</td><td>${it.vendas||''}</td>${CAN.map(([c])=>`<td>${cel(c)}</td>`).join('')}<td>${d?.manual?.tiktok?'<span class="ok">conferido</span>':'<small>conferir</small>'}</td><td></td></tr>`+(aberto===it.sku?`<tr><td colspan="9">${detalhe(it)}</td></tr>`:'');
+}
+function detalhe(it){
+ const d=DEC[it.sku]||{}; let fontes='';
+ CAN.forEach(([c,n])=>lista(it,c).forEach((m,k)=>{ fontes+=`<tr><td>${n}</td><td class="m">${fm(m)}</td><td><small>${esc(m.id||'')}${m.titulo?' · '+esc(String(m.titulo).slice(0,60)):''}</small></td><td><button class="sec" onclick="event.stopPropagation();usar('${esc(it.sku)}','${c}',${k})">usar esta</button></td></tr>`; }));
+ const ref=d.peso?{peso:d.peso,c:d.c,l:d.l,a:d.a}:null;
+ const st=c=>{const ms=lista(it,c); if(!ms.length) return '<small>não está</small>'; if(!ref) return ''; return ms.some(m=>difere(m,ref))?'<span class="dif">diferente</span>':'<span class="ok">igual</span>';};
+ const ap=d.aplicado||{};
+ return `<div class="det" onclick="event.stopPropagation()"><h4>${esc(it.sku)} — ${esc(it.nome)}</h4>
+ <table class="fontes">${fontes||'<tr><td><small>nenhum site com medida</small></td></tr>'}</table>
+ <div class="form"><label>Peso embalado (g)<input id="f-peso" value="${d.peso??''}"></label><label>Comprimento (cm)<input id="f-c" value="${d.c??''}"></label><label>Largura (cm)<input id="f-l" value="${d.l??''}"></label><label>Altura (cm)<input id="f-a" value="${d.a??''}"></label><label>Observação<input class="obs" id="f-obs" value="${esc(d.obs||'')}" placeholder="ex.: medido na expedição"></label><button onclick="salvar('${esc(it.sku)}')">Salvar medida certa</button>${d.peso?`<button class="sec" onclick="limpar('${esc(it.sku)}')">limpar</button>`:''}</div>
+ ${d.peso?`<div class="msg">Medida certa: <b>${d.peso} g · ${d.c}×${d.l}×${d.a} cm</b> <small>por ${esc(d.por||'')} em ${d.em?new Date(d.em).toLocaleString('pt-BR'):''}</small></div>
+ <div class="ap">Gravar automaticamente em: ${[['erp','ERP'],['ml','Mercado Livre'],['shopee','Shopee']].map(([c,n])=>`<label><input type="checkbox" class="ch" value="${c}" ${lista(it,c).length&&(!ref||lista(it,c).some(m=>difere(m,ref)))?'checked':''} ${lista(it,c).length?'':'disabled'}> ${n} ${st(c)} ${ap[c]?`<small>(${esc(ap[c].r)})</small>`:''}</label>`).join('')}<button onclick="aplicar('${esc(it.sku)}')">Aplicar</button></div>
+ <div class="ap">Ajustar na tela do site e marcar: ${[['shein','SHEIN'],['amazon','Amazon'],['tiktok','TikTok']].map(([c,n])=>`<label><input type="checkbox" ${d.manual?.[c]?'checked':''} onchange="manual('${esc(it.sku)}','${c}',this.checked)"> ${n} ${c==='tiktok'?'':st(c)}</label>`).join('')}</div>`:'<div class="msg"><small>Escolha uma das medidas acima (“usar esta”) ou digite a medida do produto embalado e salve.</small></div>'}
+ <div class="msg" id="res"></div></div>`;
+}
+function abrir(s){ aberto=aberto===s?null:s; desenhar(); }
+function usar(s,c,k){ const m=lista(D.itens[s],c)[k]; $('#f-peso').value=m.peso??''; $('#f-c').value=m.c??''; $('#f-l').value=m.l??''; $('#f-a').value=m.a??''; }
+async function post(u,b){ const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); const j=await r.json(); if(!r.ok) throw new Error(j.erro||r.status); return j; }
+async function salvar(s){ try{ const j=await post('/medidas/decidir',{emp:+$('#emp').value,sku:s,peso:$('#f-peso').value,c:$('#f-c').value,l:$('#f-l').value,a:$('#f-a').value,obs:$('#f-obs').value}); DEC[s]=j.decisao; desenhar(); }catch(e){ $('#res').textContent='⚠️ '+e.message; } }
+async function limpar(s){ await post('/medidas/decidir',{emp:+$('#emp').value,sku:s,limpar:true}); delete DEC[s]; desenhar(); }
+async function aplicar(s){ const canais=[...document.querySelectorAll('.ch:checked')].map(x=>x.value); if(!canais.length) return; $('#res').textContent='gravando...'; try{ const j=await post('/medidas/aplicar',{emp:+$('#emp').value,sku:s,canais}); $('#res').textContent=Object.entries(j.resultado).map(([k,v])=>k+': '+v).join(' · '); const r=await fetch('/medidas/dados?emp='+$('#emp').value).then(r=>r.json()); D=r.dados; DEC=r.decisoes||{}; desenhar(); }catch(e){ $('#res').textContent='⚠️ '+e.message; } }
+async function manual(s,c,v){ try{ const j=await post('/medidas/manual',{emp:+$('#emp').value,sku:s,canal:c,feito:v}); DEC[s]=j.decisao; }catch(e){ alert(e.message); } }
+$('#emp').onchange=()=>{aberto=null;carregar();}; $('#busca').oninput=desenhar;
+$('#rodar').onclick=async()=>{ await post('/medidas/rodar',{emp:+$('#emp').value}); setTimeout(carregar,1500); };
+carregar();
+</script></body></html>
