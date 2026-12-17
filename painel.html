@@ -4319,7 +4319,7 @@ async function tkCarregar(){
   const hoje=h.getFullYear()+'-'+z(h.getMonth()+1)+'-'+z(h.getDate()),fimMes=m+'-'+z(ult.getDate()),fim=fimMes<hoje?fimMes:hoje;
   el('am-tk').innerHTML='<div class="loading">Calculando a participação…</div>';
   const [c,r]=await Promise.all([fetch('/apuracao-mkt/participacao-tiktok').then(x=>x.json()).catch(()=>({ads:{},faixas:[]})),
-    m+'-01'<=fim?fetch('/apuracao-mkt/resultado?emp=todas&ini='+m+'-01&fim='+fim).then(x=>x.json()).catch(e=>({erro:String(e)})):Promise.resolve({linhas:[]})]);
+    m+'-01'<=fim?fetch('/apuracao-mkt/resultado?emp=todas&canal=TikTok&ini='+m+'-01&fim='+fim).then(x=>x.json()).catch(e=>({erro:String(e)})):Promise.resolve({linhas:[]})]);
   _tk.cfg=c;_tk.res=r;_tk.fim=fim;_tk.fechado=fimMes<hoje;tkRender();
 }
 function tkVariavel(mc,F){return F.reduce((s,[de,ate,p])=>s+Math.max(0,Math.min(mc,ate==null?Infinity:ate)-de)*p,0);}
@@ -4333,7 +4333,7 @@ function tkRender(){
   let o='<div style="background:white;border-radius:10px;border:1px solid #eee;padding:14px 18px;margin-bottom:14px;display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end"><div><label class="tl-lbl">Mês</label><select class="tl-in" onchange="_tk.mes=this.value;tkCarregar()">'+
     meses.map(x=>'<option value="'+x+'"'+(x===_tk.mes?' selected':'')+'>'+x.slice(5)+'/'+x.slice(0,4)+'</option>').join('')+'</select></div>'+
     '<div><label class="tl-lbl">ADS do TikTok no mês (R$)</label><input class="tl-in" style="width:130px" value="'+String(_tk.cfg?.ads?.[_tk.mes]||0).replace('.',',')+'" onchange="tkSalvarAds(this.value)"></div>'+
-    '<div style="font-size:12px;color:#666;padding-bottom:6px">Vendas do TikTok de 01/'+_tk.mes.slice(5)+' até '+_tk.fim.slice(8)+'/'+_tk.fim.slice(5,7)+(_tk.fechado?' (mês fechado)':' — <b>parcial</b>, mês em andamento')+'</div></div>';
+    '<div><a style="display:inline-block;text-decoration:none;background:#6a1b9a;color:#fff;border-radius:6px;padding:8px 12px;font-size:13px;font-weight:600" href="/relatorio/tiktok.pdf?mes='+_tk.mes+'" target="_blank">📄 Relatório PDF para a Rafaela</a></div>'+'<div style="font-size:12px;color:#666;padding-bottom:6px">Vendas do TikTok de 01/'+_tk.mes.slice(5)+' até '+_tk.fim.slice(8)+'/'+_tk.fim.slice(5,7)+(_tk.fechado?' (mês fechado)':' — <b>parcial</b>, mês em andamento')+'</div></div>';
   if(r.erro){el('am-tk').innerHTML=o+'<div class="loading" style="color:#c62828">'+shpEsc(r.erro)+'</div>';return;}
   const L=(r.linhas||[]).filter(l=>l.canal==='TikTok'),E={},T={ped:new Set(),fat:0,cmv:0,imp:0,tx:0};
   for(const l of L){const g=E[l.empresa]||(E[l.empresa]={ped:new Set(),fat:0,cmv:0,imp:0,tx:0});for(const x of [g,T]){x.ped.add(l.empresa+l.pedido);x.fat+=(l.receita||0)-(l.devolucao||0);x.cmv+=l.cmv||0;x.imp+=l.imposto||0;x.tx+=(l.comissao||0)+(l.taxa||0)+(l.frete||0);}}

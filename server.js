@@ -2240,6 +2240,7 @@ app.post('/ml/up-estoque/:idx', express.json(), async (req, res) => {
 require('./full')(app, { ml }); // envio para o Full: reposição, novos e parados
 require('./compras')(app, { ml }); // Compras: necessidade de compra por fornecedor
 require('./apuracao_mkt').setFontes({ ml }); // apuração: ML direto da API
+require('./relatorio_tiktok')(app); // relatório da Participação TikTok (PDF para a Rafaela)
 require('./relatorio_diario')(app); // relatório diário (PDF no Telegram às 06:00)
 require('./full_agenda')(app);       // reserva da Coleta do Full pelo Telegram (extensão Monitor Full)
 // Alterar anúncio do ML (admin, a pedido): status/excluir, categoria, atributos, nome da família. PUT /items/{id}

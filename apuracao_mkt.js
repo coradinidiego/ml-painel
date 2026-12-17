@@ -641,8 +641,27 @@ router.get('/resultado', async (req, res) => {
   try { res.json(await resultado(req.query)); }
   catch (e) { res.status(400).json({ erro: e.message }); }
 });
-/** Resultado da apuração (o mesmo da tela): { emp: todas|zagodini|mae|lufe, ini, fim, canal? } */
+/** Resultado da apuração (o mesmo da tela): { emp: todas|zagodini|mae|lufe, ini, fim, canal? }
+ *  Guarda o cálculo por 5 min, enquanto nenhum arquivo baixado (apuracao_cache) nem o repasse do TikTok mudar:
+ *  recalcular tudo levava ~7 s a cada abertura de tela (Participação TikTok, relatório etc.). */
+const _resCache = new Map();
+function assinaturaDados() {
+  try {
+    let s = 0, n = 0;
+    for (const f of fs.readdirSync(DIR)) { try { s += fs.statSync(path.join(DIR, f)).mtimeMs; n++; } catch (e) {} }
+    try { s += fs.statSync(ARQ_TKREAL).mtimeMs; } catch (e) {}
+    return n + ':' + s;
+  } catch (e) { return String(Math.random()); }
+}
 async function resultado(q) {
+  const chave = JSON.stringify([q.emp, q.ini, q.fim, q.mes, q.canal]), sig = assinaturaDados(), c = _resCache.get(chave);
+  if (c && c.sig === sig && Date.now() - c.em < 5 * 60e3) return c.p;
+  const p = resultadoCalc(q);
+  _resCache.set(chave, { sig, em: Date.now(), p });
+  if (_resCache.size > 40) _resCache.delete(_resCache.keys().next().value);
+  try { return await p; } catch (e) { _resCache.delete(chave); throw e; }
+}
+async function resultadoCalc(q) {
   {
     const req = { query: q };
     const [ini, fim] = periodo(req.query);
