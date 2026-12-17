@@ -230,8 +230,10 @@
 
   // ── digitou um desconto ou preço nos campos do próprio ML: margem na hora, num aviso ao lado do campo ──
   const bal = document.createElement(TAG); bal.style.cssText = 'position:fixed;z-index:2147483647;display:none!important;max-width:360px'; bal.attachShadow({ mode: 'open' }); document.documentElement.append(bal);
+  let balInp = null;
   const balao = (inp, h) => {
-    if (!h) { bal.style.setProperty('display', 'none', 'important'); return; }
+    if (!h) { balInp = null; bal.style.setProperty('display', 'none', 'important'); return; }
+    balInp = inp;
     bal.shadowRoot.innerHTML = `<style>${CSS}.c{margin:0;background:#fff;box-shadow:0 6px 22px rgba(20,30,50,.22)}</style><div class="c">${h}</div>`;
     bal.style.setProperty('display', 'block', 'important'); const r = inp.getBoundingClientRect(), b = bal.getBoundingClientRect();
     bal.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px'; bal.style.top = (r.bottom + b.height + 14 < innerHeight ? r.bottom + 6 : Math.max(8, r.top - b.height - 6)) + 'px';
@@ -253,13 +255,17 @@
       // rebate: só quando o nome de UMA promoção (com parte paga pelo ML) aparece perto do campo
       let reb = 0; for (let x = inp, k = 0; x && k < 8; x = x.parentElement, k++) { const t = x.innerText || ''; if (t.length > 1500) break; const a = d.opcoes.filter(o => o.nome && t.includes(o.nome)); if (a.length === 1) { reb = a[0].rebate || 0; break; } if (a.length > 1) break; }
       const r = await api('/ext/margem', { id: q.id, preco, rebate: reb }); if (n !== vezB) return;
-      balao(inp, r.erro ? esc(r.erro) : `<div class="l"><b>${R(r.preco)}</b>${selo(r.m)}</div><div class="s" style="margin-top:4px">${r.m.erro ? '' : esc(conta(r.m)) + '<br>'}${q.certo ? '' : 'Confira o anúncio: '}${esc(d.sku)} · ${esc(d.titulo)}</div>`);
+      balao(inp, r.erro ? esc(r.erro) : `<div class="l"><b>${R(r.preco)}</b>${selo(r.m)}</div><div class="s" style="margin-top:4px">${r.m.erro ? '' : esc(conta(r.m)).replace(/\n/g, '<br>') + '<br>'}${q.certo ? '' : 'Confira o anúncio: '}${esc(d.sku)} · ${esc(d.titulo)}</div>`);
     }, 350);
   }
   document.addEventListener('input', ev => { if (ev.target?.tagName === 'INPUT') digitou(ev.target); }, true);
   document.addEventListener('focusin', ev => { if (ev.target?.tagName === 'INPUT') digitou(ev.target); }, true);
   document.addEventListener('focusout', () => { vezB++; clearTimeout(tmB); balao(); }, true);
   addEventListener('scroll', () => balao(), { capture: true, passive: true });
+  // o aviso some quando o campo sai de foco, some da tela (janela fechada) ou ao clicar fora dele
+  document.addEventListener('mousedown', ev => { if (balInp && ev.target !== balInp && ev.target !== bal) { vezB++; clearTimeout(tmB); balao(); } }, true);
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && balInp) { vezB++; clearTimeout(tmB); balao(); } }, true);
+  setInterval(() => { if (balInp && (!balInp.isConnected || document.activeElement !== balInp || !balInp.getClientRects().length)) { vezB++; clearTimeout(tmB); balao(); } }, 300);
   document.addEventListener('pointerdown', ev => { if (modoTela() !== 'promos') return; for (let x = ev.target; x && x !== document.body; x = x.parentElement) { const s = new Set([...L.marcas(x, 'promos')].filter(([el]) => !el.closest('[class*="promotion-list"],[class*="promotion-box"]')).map(([, i]) => i)); if (s.size === 1) { ultimoId = [...s][0]; return; } if (s.size > 1) return; } }, true);
 
   // ── diagnóstico para o Claude acertar a leitura da tela: só a estrutura; nomes e textos vão mascarados ──
