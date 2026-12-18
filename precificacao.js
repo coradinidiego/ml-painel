@@ -722,12 +722,15 @@ async function buscarItem(idx, sku) {
         if (String(ob.classe_produto).toUpperCase() === 'K') ehKit = true; if (custo == null && num(ob.preco_custo) > 0) custo = num(ob.preco_custo);
         pesoDe(ob.peso_bruto, ob.alturaEmbalagem, ob.larguraEmbalagem, ob.comprimentoEmbalagem); }
     } else {
-      const r = await require('./bling').client(idx).get('/produtos', { params: { codigo: sku } });
+      // Bling: 3 chamadas/s — no 429 espera e repete (antes o erro era engolido e o item aparecia como "não achado")
+      const bget = async (url, cfg) => { for (let t = 0; ; t++) { try { return await require('./bling').client(idx).get(url, cfg); }
+        catch (e) { if (e.response?.status === 429 && t < 5) { await new Promise(r => setTimeout(r, 800 * (t + 1))); continue; } throw e; } } };
+      const r = await bget('/produtos', { params: { codigo: sku } });
       const a = (r.data?.data || []).find(x => K(x.codigo) === sku); if (a) { nome = a.nome; if (a.formato === 'E') ehKit = true;
-        try { const d = (await require('./bling').client(idx).get('/produtos/' + a.id)).data?.data || {}; const dm = d.dimensoes || {}, f = dm.unidadeMedida === 2 ? 0.1 : dm.unidadeMedida === 0 ? 100 : 1;
+        try { await new Promise(r => setTimeout(r, 400)); const d = (await bget('/produtos/' + a.id)).data?.data || {}; const dm = d.dimensoes || {}, f = dm.unidadeMedida === 2 ? 0.1 : dm.unidadeMedida === 0 ? 100 : 1;
           pesoDe(d.pesoBruto, (dm.altura || 0) * f, (dm.largura || 0) * f, (dm.profundidade || 0) * f); } catch (e) {} }
     }
-  } catch (e) {}
+  } catch (e) { console.warn('[precificacao] buscarItem ' + sku + ': ' + e.message); }
   const F = fotografia(idx), z = v => K(v).replace(/^0+(?=.)/, '');
   const abas = F ? F.abas.filter(A => A.linhas.some(L => z(L.sku) === z(sku))).map(A => A.aba) : [];
   return { sku, nome, custo: r2(custo), kit: ehKit, peso, pesoReal, pesoCubico, abas, canais: F ? F.abas.filter(A => A.tipo !== 'base').map(A => A.aba) : [] };
