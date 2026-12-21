@@ -258,10 +258,11 @@ function embalagem(idx) { return require('./config_empresas').porMlIdx(idx)?.emb
 const _tarifa = new Map(), _frete = new Map();
 async function tarifaML(ml, idx, preco, tipo, categoria, itemId) {
   // sem Mercado Envios o ML cobra a taxa fixa abaixo de R$ 79 (com ME2 ela vira custo de frete)
-  const modo = itemId ? await modoEnvio(ml, idx, itemId) : '';
-  const k = `${preco.toFixed(2)}|${tipo}|${categoria}|${modo}`;
+  const modo = itemId ? await modoEnvio(ml, idx, itemId) : '', lt = itemId ? _modoEnvio.get(itemId)?.lt || '' : '';
+  const flex = lt === 'self_service';
+  const k = `${preco.toFixed(2)}|${tipo}|${categoria}|${modo}|${flex ? 'flex' : ''}`;
   if (_tarifa.has(k)) return _tarifa.get(k);
-  const r = await ml(idx, '/sites/MLB/listing_prices', { price: preco.toFixed(2), listing_type_id: tipo, category_id: categoria, ...(modo ? { shipping_mode: modo } : {}) });
+  const r = await ml(idx, '/sites/MLB/listing_prices', { price: preco.toFixed(2), listing_type_id: tipo, category_id: categoria, ...(modo ? { shipping_mode: modo } : {}), ...(flex ? { logistic_type: 'self_service' } : {}) });
   const linha = Array.isArray(r) ? r.find(x => x.listing_type_id === tipo) || r[0] : r;
   const valor = num(linha?.sale_fee_amount);
   const v = valor == null ? null : { valor, pct: num(linha?.sale_fee_details?.percentage_fee), fixa: num(linha?.sale_fee_details?.fixed_fee) || 0, tipo: linha?.listing_type_name || tipo };
@@ -272,9 +273,12 @@ async function tarifaML(ml, idx, preco, tipo, categoria, itemId) {
 const _modoEnvio = new Map();
 async function modoEnvio(ml, idx, itemId) {
   let modo = _modoEnvio.get(itemId);
-  if (!modo || Date.now() - modo.ts > 6 * 3600e3) { try { const it = await ml(idx, '/items/' + itemId, { attributes: 'shipping' }); modo = { m: it?.shipping?.mode || '', ts: Date.now() }; _modoEnvio.set(itemId, modo); } catch (e) { return ''; } }
+  if (!modo || Date.now() - modo.ts > 6 * 3600e3) { try { const it = await ml(idx, '/items/' + itemId, { attributes: 'shipping' }); modo = { m: it?.shipping?.mode || '', lt: it?.shipping?.logistic_type || '', ts: Date.now() }; _modoEnvio.set(itemId, modo); } catch (e) { return ''; } }
   return modo.m;
 }
+async function logisticaItem(ml, idx, itemId) { await modoEnvio(ml, idx, itemId); return _modoEnvio.get(itemId)?.lt || ''; }
+// bônus do frete Flex que o ML paga em venda abaixo de R$ 79 (tabela "áreas próximas", a menor; o valor real vem no envio)
+const bonusFlexTabela = pesoG => pesoG == null || pesoG <= 500 ? 7.99 : pesoG <= 5000 ? 8.99 : 11.99;
 async function freteML(ml, idx, uid, itemId, preco) {
   const k = itemId + '|' + (preco ? Math.round(preco * 100) : '');
   const c = _frete.get(k);
@@ -337,7 +341,8 @@ async function calcularMargens(ml, idx, uid, itens) {
         if (!(preco > 0)) return null;
         const t = await tarifaML(ml, idx, preco, it.listing_type_id, it.category_id, it.id);
         if (!t) return null;
-        const frete = (await freteML(ml, idx, uid, it.id, preco))?.valor ?? freteBase?.valor ?? 0;   // custo de envio do vendedor nesse preço
+        const flex = (await logisticaItem(ml, idx, it.id)) === 'self_service', frP = await freteML(ml, idx, uid, it.id, preco);
+        const frete = flex ? (preco < 79 ? -bonusFlexTabela(frP?.pesoG ?? freteBase?.pesoG) : 0) : (frP?.valor ?? freteBase?.valor ?? 0);   // custo de envio do vendedor nesse preço (Flex abaixo de R$ 79: bônus)
         const imposto = preco * imp;
         // rebate só vale no preço da campanha
         const c = camp || campanhas.find(p => Math.abs(p.preco - preco) < 0.05) || null;
@@ -404,9 +409,11 @@ async function margemPreco(ml, idx, uid, it, preco, rebate = 0, erp) {
   if (!t) return { erro: 'tarifa do ML indisponível' };
   const fr = await freteML(ml, idx, uid, it.id, preco);
   const r2 = x => Math.round(x * 100) / 100, imp = aliquota(idx), emb = embalagem(idx);
-  const frete = fr?.valor || 0, imposto = preco * imp;
+  const flex = (await logisticaItem(ml, idx, it.id)) === 'self_service';
+  const bonusFlex = flex && preco < 79 ? bonusFlexTabela(fr?.pesoG) : 0;
+  const frete = (flex ? 0 : (fr?.valor || 0)) - bonusFlex, imposto = preco * imp;
   const lucro = preco - cf.v - t.valor - frete - emb - imposto + (rebate || 0);
-  return { preco: r2(preco), custo: r2(cf.v), tarifa: r2(t.valor), frete: r2(frete), imposto: r2(imposto), embalagem: r2(emb), rebate: r2(rebate || 0), lucro: r2(lucro), pct: Math.round(lucro / preco * 1000) / 10 };
+  return { preco: r2(preco), custo: r2(cf.v), tarifa: r2(t.valor), frete: r2(frete), ...(bonusFlex ? { bonusFlex } : {}), imposto: r2(imposto), embalagem: r2(emb), rebate: r2(rebate || 0), lucro: r2(lucro), pct: Math.round(lucro / preco * 1000) / 10 };
 }
 
 /** Atualiza o custo de um SKU no cache do ERP (depois de gravar no Bling/Tiny pelo painel) */
