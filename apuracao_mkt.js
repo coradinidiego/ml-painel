@@ -157,11 +157,17 @@ async function buscarML(empKey, ini, fim, job) {
   }
   // frete pago pelo vendedor (por envio) e rebate do ML (desconto bancado pelo ML fora da tarifa)
   const recente = d => Date.now() - Date.parse(d + 'T12:00:00Z') < 10 * 864e5;
-  const envios = [...new Set(ids.map(id => C.ped[id].ship).filter(Boolean))].filter(sid => !C.envio[sid] || recente(C.envio[sid].data || '2000-01-01'));
+  // total dos pedidos de cada envio (para saber se a venda Flex ficou abaixo de R$ 79) e a data do pedido
+  const totEnvio = {}, diaEnvio = {}; for (const id of ids) { const o = C.ped[id]; if (!o.ship) continue; totEnvio[o.ship] = (totEnvio[o.ship] || 0) + (o.status === 'cancelled' ? 0 : o.total); diaEnvio[o.ship] = o.data; }
+  const ate60 = d => d && Date.now() - Date.parse(d + 'T12:00:00Z') < 60 * 864e5;
+  // relê também envios antigos (até 60 dias) que ainda não têm o tipo de logística: o bônus do Flex entrou depois
+  const envios = [...new Set(ids.map(id => C.ped[id].ship).filter(Boolean))].filter(sid => !C.envio[sid] || recente(C.envio[sid].data || '2000-01-01') || (C.envio[sid].lt === undefined && ate60(diaEnvio[sid])));
   let k = 0;
   await paralelo(envios, 4, async sid => {
     if (job.cancelar) return;
-    try { const c = await ml(idx, '/shipments/' + sid + '/costs'); C.envio[sid] = { custo: +(c.senders || []).reduce((a, x) => a + (+x.cost || 0), 0), data: diaSP(new Date().toISOString()) }; } catch (e) {}
+    try { const c = await ml(idx, '/shipments/' + sid + '/costs'), sh = await ml(idx, '/shipments/' + sid).catch(() => null);
+      const f = require('./custos_ml').freteEnvio(sh, c, totEnvio[sid] || 0);
+      C.envio[sid] = { custo: f.custo, ...(f.bonusFlex ? { bonusFlex: f.bonusFlex } : {}), lt: f.lt, data: diaSP(new Date().toISOString()) }; } catch (e) {}
     if (++k % 50 === 0) { job.fase = `Mercado Livre ${EMP[empKey].nome}: frete dos envios ${k}/${envios.length}`; gravarJson(arqML(empKey), C); }
   });
   const comDesc = ids.filter(id => C.ped[id].desconto && C.desc[id] === undefined);

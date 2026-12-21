@@ -121,7 +121,11 @@ function rotas(app, F) {
     if (!pedidos) throw new Error('venda não encontrada nas suas contas');
     ultimaConta = conta;
     const envios = {}, rebates = {}, custos = {};
-    for (const s of new Set(pedidos.map(o => o.ship).filter(Boolean))) { try { const k = await F.ml(conta, '/shipments/' + s + '/costs'); envios[s] = (k.senders || []).reduce((a, x) => a + (+x.cost || 0), 0); } catch (e) { envios[s] = null; } }
+    const bonus = {};
+    for (const s of new Set(pedidos.map(o => o.ship).filter(Boolean))) {
+      try { const k = await F.ml(conta, '/shipments/' + s + '/costs'), sh = await F.ml(conta, '/shipments/' + s).catch(() => null);
+        const f = cm.freteEnvio(sh, k, pedidos.filter(o => o.ship === s).reduce((a, o) => a + o.total, 0)); envios[s] = f.custo; bonus[s] = f.bonusFlex; }
+      catch (e) { envios[s] = null; } }
     for (const o of pedidos) {
       rebates[o.id] = 0; if (!o.desconto) continue;
       try { const d = await F.ml(conta, '/orders/' + o.id + '/discounts');
@@ -132,7 +136,8 @@ function rotas(app, F) {
     const mapa = cm.custosNaData(conta, dia, atual);   // custo que valia no dia da venda
     for (const o of pedidos) for (const x of o.itens) { const c = cm.custoComFonte(conta, x.sku, mapa); custos[x.sku] = c && c.fonte !== 'planilha' ? c.v : null; }   // igual à apuração: só custo do ERP
     const emp = require('./config_empresas').porMlIdx(conta);
-    const v = { id, conta, empresa: NOMES[conta], ...contaVenda({ pedidos, envios, rebates, custos, aliq: cm.aliquota(conta), emb: emp?.embalagem ?? 0 }) };
+    const bonusFlex = Math.round(Object.values(bonus).reduce((a, b) => a + b, 0) * 100) / 100;
+    const v = { id, conta, empresa: NOMES[conta], ...contaVenda({ pedidos, envios, rebates, custos, aliq: cm.aliquota(conta), emb: emp?.embalagem ?? 0 }), ...(bonusFlex ? { bonusFlex } : {}) };
     vendas.set(id, { em: Date.now(), v }); return v;
   }
   app.post('/ext/vendas', acesso, admin, express.json(), async (req, res) => {

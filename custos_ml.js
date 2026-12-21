@@ -418,4 +418,18 @@ function setCustoErp(idx, sku, v) {
 }
 function recarregarErp(idx) { if (_erp[idx]) _erp[idx].ts = 0; }
 
-module.exports = { campanhasML, setCustoErp, salvarKits, kits, custoKit, custosNaData, historico, salvarHistorico, PLANILHAS, fixosCanal, recarregarErp, calcularMargens, margemPreco, custoSku, custosConta, custosErp, custoComFonte, aliquota };
+
+/**
+ * Frete de um envio do ML para o vendedor, já com o bônus do Envios Flex.
+ * Flex (logistic_type self_service) em venda abaixo de R$ 79: o ML paga ao vendedor o valor da tarifa do envio
+ * (gross_amount: R$ 7,99 a 14,99 conforme peso e área), que compensa o custo fixo de R$ 6,25 a 7,75 que vem na tarifa da venda.
+ * Regra: https://www.mercadolivre.com.br/ajuda/custo-dos-envios-Mercado-Envios-Flex_4726
+ * Devolve { custo (líquido, pode ser negativo), bonusFlex, lt }.
+ */
+function freteEnvio(envio, custos, totalPedidos) {
+  const pago = (custos?.senders || []).reduce((a, x) => a + (+x.cost || 0), 0), lt = envio?.logistic_type || null;
+  const bonusFlex = lt === 'self_service' && pago === 0 && totalPedidos > 0 && totalPedidos < 79 ? Math.round((+custos?.gross_amount || 0) * 100) / 100 : 0;
+  return { custo: Math.round((pago - bonusFlex) * 100) / 100, bonusFlex, lt };
+}
+
+module.exports = { freteEnvio, campanhasML, setCustoErp, salvarKits, kits, custoKit, custosNaData, historico, salvarHistorico, PLANILHAS, fixosCanal, recarregarErp, calcularMargens, margemPreco, custoSku, custosConta, custosErp, custoComFonte, aliquota };
