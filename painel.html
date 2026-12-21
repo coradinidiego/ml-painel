@@ -4322,8 +4322,9 @@ const GER_GRADE={RR:[3,0],AP:[5,0],AM:[2,1],PA:[4,1],MA:[5,1],CE:[6,1],RN:[7,1],
 const gerF=v=>'R$ '+Math.round(v||0).toLocaleString('pt-BR'),gerP=(a,b)=>b?(a/b*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%':'—',gerN=v=>Math.round(v||0).toLocaleString('pt-BR');
 function gerMeses(){const h=new Date(),L=[];for(let i=0;i<7;i++){const d=new Date(h.getFullYear(),h.getMonth()-i,1);L.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'));}return L;}
 async function gerCarregar(){
-  const m=_ger.mes,[a,mm]=m.split('-').map(Number),z=n=>String(n).padStart(2,'0'),h=new Date(),hoje=h.getFullYear()+'-'+z(h.getMonth()+1)+'-'+z(h.getDate());
-  const fimMes=m+'-'+z(new Date(a,mm,0).getDate()),fim=fimMes<hoje?fimMes:hoje,dias=Number(fim.slice(8,10));
+  const m=_ger.mes,[a,mm]=m.split('-').map(Number),z=n=>String(n).padStart(2,'0'),h=new Date(Date.now()-864e5),ontem=h.getFullYear()+'-'+z(h.getMonth()+1)+'-'+z(h.getDate());
+  // até ontem: é o período que a apuração automática já deixa pronto (abrir até hoje obriga a juntar pedaços e fica lento)
+  const fimMes=m+'-'+z(new Date(a,mm,0).getDate());let fim=fimMes<ontem?fimMes:ontem;if(fim<m+'-01')fim=m+'-01';const dias=Number(fim.slice(8,10));
   const pa=new Date(a,mm-2,1),pm=pa.getFullYear()+'-'+z(pa.getMonth()+1),pf=pm+'-'+z(Math.min(dias,new Date(pa.getFullYear(),pa.getMonth()+1,0).getDate()));
   el('am-ger').innerHTML='<div class="loading">Carregando os dados do mês…</div>';
   const q=(x,y)=>fetch('/apuracao-mkt/resultado?emp=todas&ini='+x+'&fim='+y).then(r=>r.json()).catch(()=>null);
