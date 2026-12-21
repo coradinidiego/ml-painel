@@ -346,7 +346,7 @@ body.pm-tipjs .pm-hastip:hover .pm-tip,body.pm-tipjs .pm-hastip:focus .pm-tip{di
 <!-- Apuração Amazon / Shein / TikTok — todas as empresas (ML e Shopee: Mercado Turbo) -->
 <div id="apmkt-content" style="display:none"><div class="content">
   <div id="am-topo"><h1>Apuração</h1><p>Lucro real por pedido em todos os canais, com tarifas, frete e repasse direto das APIs.</p></div>
-  <div style="display:flex;gap:6px;margin:-2px 0 14px"><button class="am-chip on" id="am-v-apu" onclick="amVista('apu')">📊 Apuração</button><button class="am-chip" id="am-v-dre" onclick="amVista('dre')">🧾 DRE / Ponto de equilíbrio</button><button class="am-chip" id="am-v-lanc" onclick="amVista('lanc')">✍️ Lançamentos</button><button class="am-chip" id="am-v-tk" onclick="amVista('tk')">🎵 Participação TikTok</button><button class="am-chip" id="am-v-bal" onclick="amVista('bal')">🏦 Balanço patrimonial</button></div>
+  <div style="display:flex;gap:6px;margin:-2px 0 14px"><button class="am-chip on" id="am-v-apu" onclick="amVista('apu')">📊 Apuração</button><button class="am-chip" id="am-v-dre" onclick="amVista('dre')">🧾 DRE / Ponto de equilíbrio</button><button class="am-chip" id="am-v-lanc" onclick="amVista('lanc')">✍️ Lançamentos</button><button class="am-chip" id="am-v-tk" onclick="amVista('tk')">🎵 Participação TikTok</button><button class="am-chip" id="am-v-bal" onclick="amVista('bal')">🏦 Balanço patrimonial</button><button class="am-chip" id="am-v-ger" onclick="amVista('ger')">📈 Dados gerais</button></div>
   <div id="am-apu">
   <div id="am-auto" style="font-size:12px;color:#666;margin:-4px 0 10px"></div>
   <div id="am-alerta"></div>
@@ -371,6 +371,7 @@ body.pm-tipjs .pm-hastip:hover .pm-tip,body.pm-tipjs .pm-hastip:focus .pm-tip{di
   <div id="am-lanc" style="display:none"></div>
   <div id="am-tk" style="display:none"></div>
   <div id="am-bal" style="display:none"></div>
+  <div id="am-ger" style="display:none"></div>
 </div></div>
 
 <!-- Início: todas as empresas -->
@@ -4312,6 +4313,124 @@ async function amAuto(){
   amVer();amResumoCarregar();
 }
 
+// ══ Dados gerais: vendas por estado (mapa de calor), dia da semana, horário, site e empresa + análises ══
+let _ger={mes:null,res:null,ant:null,geo:null,metr:'receita',canal:'',emp:''};
+const GER_UF={AC:'Acre',AL:'Alagoas',AP:'Amapá',AM:'Amazonas',BA:'Bahia',CE:'Ceará',DF:'Distrito Federal',ES:'Espírito Santo',GO:'Goiás',MA:'Maranhão',MT:'Mato Grosso',MS:'Mato Grosso do Sul',MG:'Minas Gerais',PA:'Pará',PB:'Paraíba',PR:'Paraná',PE:'Pernambuco',PI:'Piauí',RJ:'Rio de Janeiro',RN:'Rio Grande do Norte',RS:'Rio Grande do Sul',RO:'Rondônia',RR:'Roraima',SC:'Santa Catarina',SP:'São Paulo',SE:'Sergipe',TO:'Tocantins'};
+const GER_REG={Norte:['AC','AP','AM','PA','RO','RR','TO'],Nordeste:['AL','BA','CE','MA','PB','PE','PI','RN','SE'],'Centro-Oeste':['DF','GO','MT','MS'],Sudeste:['ES','MG','RJ','SP'],Sul:['PR','RS','SC']};
+// posição de cada UF numa grade (reserva caso o mapa não carregue)
+const GER_GRADE={RR:[3,0],AP:[5,0],AM:[2,1],PA:[4,1],MA:[5,1],CE:[6,1],RN:[7,1],AC:[1,2],RO:[2,2],TO:[4,2],PI:[5,2],PB:[7,2],PE:[6,2],MT:[3,3],GO:[4,3],BA:[5,3],AL:[7,3],SE:[6,3],DF:[4,4],MG:[5,4],ES:[6,4],MS:[3,4],SP:[4,5],RJ:[5,5],PR:[3,5],SC:[3,6],RS:[2,6]};
+const gerF=v=>'R$ '+Math.round(v||0).toLocaleString('pt-BR'),gerP=(a,b)=>b?(a/b*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%':'—',gerN=v=>Math.round(v||0).toLocaleString('pt-BR');
+function gerMeses(){const h=new Date(),L=[];for(let i=0;i<7;i++){const d=new Date(h.getFullYear(),h.getMonth()-i,1);L.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'));}return L;}
+async function gerCarregar(){
+  const m=_ger.mes,[a,mm]=m.split('-').map(Number),z=n=>String(n).padStart(2,'0'),h=new Date(),hoje=h.getFullYear()+'-'+z(h.getMonth()+1)+'-'+z(h.getDate());
+  const fimMes=m+'-'+z(new Date(a,mm,0).getDate()),fim=fimMes<hoje?fimMes:hoje,dias=Number(fim.slice(8,10));
+  const pa=new Date(a,mm-2,1),pm=pa.getFullYear()+'-'+z(pa.getMonth()+1),pf=pm+'-'+z(Math.min(dias,new Date(pa.getFullYear(),pa.getMonth()+1,0).getDate()));
+  el('am-ger').innerHTML='<div class="loading">Carregando os dados do mês…</div>';
+  const q=(x,y)=>fetch('/apuracao-mkt/resultado?emp=todas&ini='+x+'&fim='+y).then(r=>r.json()).catch(()=>null);
+  const [r,ra]=await Promise.all([q(m+'-01',fim),q(pm+'-01',pf)]);
+  _ger.res=r;_ger.ant=ra;_ger.fim=fim;_ger.ini=m+'-01';_ger.pIni=pm+'-01';_ger.pFim=pf;gerRender();
+}
+function gerAgreg(L,chave){const o={};for(const l of L){const k=chave(l);if(k==null)continue;const x=o[k]||(o[k]={rec:0,luc:0,ped:new Set(),it:0});x.rec+=(l.receita||0)-(l.devolucao||0);x.luc+=l.lucro||0;x.ped.add(l.empresa+'|'+l.canal+'|'+l.pedido);x.it+=l.qtd||0;}for(const k in o)o[k].np=o[k].ped.size;return o;}
+function gerBarras(itens,{fmt=gerF,cor='#1565c0',extra=null}={}){const mx=Math.max(1,...itens.map(i=>i.v));
+  return '<div style="display:flex;flex-direction:column;gap:5px">'+itens.map(i=>`<div style="display:grid;grid-template-columns:120px 1fr ${extra?'150px':'90px'};gap:8px;align-items:center;font-size:12.5px"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${shpEsc(i.n)}">${shpEsc(i.n)}</div><div style="background:#eef2f7;border-radius:4px;height:16px"><div style="width:${(i.v/mx*100).toFixed(1)}%;height:100%;background:${i.cor||cor};border-radius:4px"></div></div><div style="text-align:right;white-space:nowrap">${fmt(i.v)}${extra?' <span style="color:#777">'+extra(i)+'</span>':''}</div></div>`).join('')+'</div>';}
+function gerCard(t,html,sub){return `<div style="background:white;border:1px solid #eee;border-radius:10px;padding:14px 16px"><div style="font-weight:600;margin-bottom:2px">${t}</div>${sub?`<div style="font-size:11.5px;color:#777;margin-bottom:10px">${sub}</div>`:'<div style="height:8px"></div>'}${html}</div>`;}
+function gerCor(t){t=Math.max(0,Math.min(1,t));const a=[232,240,254],b=[13,71,161];return `rgb(${a.map((x,i)=>Math.round(x+(b[i]-x)*Math.sqrt(t))).join(',')})`;}
+function gerRender(){
+  const R=_ger.res;if(!R||R.erro){el('am-ger').innerHTML='<div class="loading">Não consegui carregar a apuração do mês.</div>';return;}
+  let L=R.linhas||[],LA=_ger.ant?.linhas||[];
+  if(_ger.emp){L=L.filter(l=>l.empresa===_ger.emp);LA=LA.filter(l=>l.empresa===_ger.emp);}
+  if(_ger.canal){L=L.filter(l=>l.canal===_ger.canal);LA=LA.filter(l=>l.canal===_ger.canal);}
+  const met=_ger.metr,val=x=>met==='lucro'?x.luc:met==='pedidos'?x.np:x.rec,fmtM=met==='pedidos'?gerN:gerF;
+  const tot=gerAgreg(L,()=>'t').t||{rec:0,luc:0,np:0,it:0},ant=gerAgreg(LA,()=>'t').t||{rec:0,luc:0,np:0,it:0};
+  const dlt=(a,b)=>b?`<span style="font-size:11.5px;color:${a>=b?'#2e7d32':'#c62828'}">${a>=b?'▲':'▼'} ${Math.abs((a-b)/b*100).toLocaleString('pt-BR',{maximumFractionDigits:1})}%</span>`:'';
+  const kpi=(t,v,a,s)=>`<div style="background:white;border:1px solid #eee;border-radius:10px;padding:12px 14px"><div style="font-size:11.5px;color:#777">${t}</div><div style="font-size:20px;font-weight:700;margin:2px 0">${v}</div><div>${a||''} ${s?'<span style="font-size:11px;color:#999">'+s+'</span>':''}</div></div>`;
+  const tk=tot.np?tot.rec/tot.np:0,tkA=ant.np?ant.rec/ant.np:0;
+  let h=`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:white;border:1px solid #eee;border-radius:10px;padding:10px 14px;margin-bottom:12px">
+    <label class="tl-lbl" style="margin:0">Mês</label><select class="tl-in" onchange="_ger.mes=this.value;gerCarregar()">${gerMeses().map(x=>`<option value="${x}"${x===_ger.mes?' selected':''}>${dreNomeMes(x)}</option>`).join('')}</select>
+    <label class="tl-lbl" style="margin:0 0 0 8px">Empresa</label><select class="tl-in" onchange="_ger.emp=this.value;gerRender()"><option value="">Todas</option>${['Zagodini','Com Amor de Mãe','Lufe'].map(e=>`<option${e===_ger.emp?' selected':''}>${e}</option>`).join('')}</select>
+    <label class="tl-lbl" style="margin:0 0 0 8px">Site</label><select class="tl-in" onchange="_ger.canal=this.value;gerRender()"><option value="">Todos</option>${[...new Set((R.linhas||[]).map(l=>l.canal))].sort().map(c=>`<option${c===_ger.canal?' selected':''}>${c}</option>`).join('')}</select>
+    <span style="margin-left:auto;display:flex;gap:4px">${[['receita','Faturamento'],['pedidos','Pedidos'],['lucro','Lucro']].map(([k,n])=>`<button class="am-chip${met===k?' on':''}" onclick="_ger.metr='${k}';gerRender()">${n}</button>`).join('')}</span>
+    <div style="flex-basis:100%;font-size:11.5px;color:#777">${_ger.ini.split('-').reverse().join('/')} a ${_ger.fim.split('-').reverse().join('/')} · comparação com ${_ger.pIni.split('-').reverse().join('/')} a ${_ger.pFim.split('-').reverse().join('/')} (mesmos dias do mês anterior). Faturamento já sem devoluções.</div></div>`;
+  h+=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px">${kpi('Faturamento',gerF(tot.rec),dlt(tot.rec,ant.rec))}${kpi('Pedidos',gerN(tot.np),dlt(tot.np,ant.np))}${kpi('Ticket médio',gerF(tk).replace('R$ ','R$ '),dlt(tk,tkA))}${kpi('Lucro',gerF(tot.luc),dlt(tot.luc,ant.luc))}${kpi('Margem',gerP(tot.luc,tot.rec),'',ant.rec?'antes '+gerP(ant.luc,ant.rec):'')}${kpi('Itens por pedido',tot.np?(tot.it/tot.np).toLocaleString('pt-BR',{maximumFractionDigits:2}):'—','')}</div>`;
+  // ── empresa e site
+  const E=gerAgreg(L,l=>l.empresa),EA=gerAgreg(LA,l=>l.empresa),C=gerAgreg(L,l=>l.canal),CA=gerAgreg(LA,l=>l.canal);
+  const corEmp={'Zagodini':'#2e7d32','Com Amor de Mãe':'#c2185b','Lufe':'#6a1b9a'},corCan={'Mercado Livre':'#f9a825','Shopee':'#ef6c00','Amazon':'#37474f','Shein':'#212121','TikTok':'#00897b'};
+  const tab=(O,OA,cores)=>'<table style="width:100%;border-collapse:collapse;font-size:12.5px;margin-top:10px"><tr style="color:#777;text-align:right"><th style="text-align:left;font-weight:500">'+''+'</th><th style="font-weight:500">Fatur.</th><th style="font-weight:500">Part.</th><th style="font-weight:500">vs mês ant.</th><th style="font-weight:500">Ticket</th><th style="font-weight:500">Margem</th></tr>'+Object.entries(O).sort((a,b)=>b[1].rec-a[1].rec).map(([k,x])=>`<tr style="text-align:right;border-top:1px solid #f0f0f0"><td style="text-align:left;padding:4px 0"><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${cores[k]||'#90a4ae'};margin-right:5px"></span>${shpEsc(k)}</td><td>${gerF(x.rec)}</td><td>${gerP(x.rec,tot.rec)}</td><td>${dlt(x.rec,OA[k]?.rec||0)||'novo'}</td><td>${gerF(x.np?x.rec/x.np:0)}</td><td>${gerP(x.luc,x.rec)}</td></tr>`).join('')+'</table>';
+  h+=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px;margin-bottom:12px">`+
+    gerCard('Vendas por empresa',gerBarras(Object.entries(E).sort((a,b)=>val(b[1])-val(a[1])).map(([k,x])=>({n:k,v:val(x),cor:corEmp[k]})),{fmt:fmtM})+tab(E,EA,corEmp))+
+    gerCard('Vendas por site',gerBarras(Object.entries(C).sort((a,b)=>val(b[1])-val(a[1])).map(([k,x])=>({n:k,v:val(x),cor:corCan[k]})),{fmt:fmtM})+tab(C,CA,corCan))+'</div>';
+  // ── estado (mapa de calor) — só Mercado Livre informa o estado do comprador
+  const LU=L.filter(l=>l.uf),U=gerAgreg(LU,l=>l.uf),cobUF=gerAgreg(L.filter(l=>l.canal==='Mercado Livre'),()=>'t').t;
+  const mxU=Math.max(1,...Object.values(U).map(val));
+  const reg=Object.entries(GER_REG).map(([n,ufs])=>{const x={rec:0,luc:0,np:0};for(const u of ufs)if(U[u]){x.rec+=U[u].rec;x.luc+=U[u].luc;x.np+=U[u].np;}return [n,x];});
+  const totU=Object.values(U).reduce((s,x)=>s+x.rec,0);
+  const rankUF=Object.entries(U).sort((a,b)=>val(b[1])-val(a[1]));
+  const tabUF='<table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="color:#777;text-align:right"><th style="text-align:left;font-weight:500">Estado</th><th style="font-weight:500">Fatur.</th><th style="font-weight:500">Part.</th><th style="font-weight:500">Pedidos</th><th style="font-weight:500">Ticket</th><th style="font-weight:500">Margem</th></tr>'+rankUF.slice(0,12).map(([u,x])=>`<tr style="text-align:right;border-top:1px solid #f0f0f0"><td style="text-align:left;padding:3px 0">${u} · ${GER_UF[u]||u}</td><td>${gerF(x.rec)}</td><td>${gerP(x.rec,totU)}</td><td>${gerN(x.np)}</td><td>${gerF(x.np?x.rec/x.np:0)}</td><td>${gerP(x.luc,x.rec)}</td></tr>`).join('')+'</table>';
+  h+=`<div style="display:grid;grid-template-columns:minmax(360px,1.1fr) minmax(320px,1fr);gap:12px;margin-bottom:12px">`+
+    gerCard('Vendas por estado','<div id="ger-mapa" style="position:relative;min-height:380px"></div><div style="display:flex;align-items:center;gap:6px;font-size:11px;color:#777;margin-top:6px">menos<div style="flex:1;height:8px;border-radius:4px;background:linear-gradient(90deg,'+gerCor(0)+','+gerCor(.25)+','+gerCor(1)+')"></div>mais</div>',
+      LU.length?`Base: vendas do Mercado Livre (${gerP(gerAgreg(LU,()=>'t').t.rec,cobUF?.rec||0)} delas com estado já lido). Shopee, Amazon, SHEIN e TikTok não informam o estado do comprador.`:'O estado do comprador passa a ser lido na próxima rodada da apuração.')+
+    gerCard('Estados e regiões',gerBarras(reg.sort((a,b)=>val(b[1])-val(a[1])).map(([n,x])=>({n,v:val(x),r:x})),{fmt:fmtM,extra:i=>'margem '+gerP(i.r.luc,i.r.rec)})+'<div style="height:12px"></div>'+tabUF)+'</div>';
+  // ── dia da semana (média por dia, porque cada dia aparece um número diferente de vezes no mês) e horário
+  const DS=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'],dow=d=>new Date(d+'T12:00:00').getDay();
+  const W=gerAgreg(L,l=>dow(l.data)),nDias={};for(let d=new Date(_ger.ini+'T12:00:00');d<=new Date(_ger.fim+'T12:00:00');d.setDate(d.getDate()+1))nDias[d.getDay()]=(nDias[d.getDay()]||0)+1;
+  const wItens=[1,2,3,4,5,6,0].map(i=>{const x=W[i]||{rec:0,luc:0,np:0};const n=nDias[i]||1;return {n:DS[i]+` (${nDias[i]||0})`,v:val(x)/n,x};});
+  const LH=L.filter(l=>l.hora!=null),Hh=gerAgreg(LH,l=>l.hora),mxH=Math.max(1,...Object.values(Hh).map(val));
+  const horas=Array.from({length:24},(_,i)=>Hh[i]?val(Hh[i]):0);
+  const graficoH='<div style="display:flex;align-items:flex-end;gap:3px;height:150px;margin-top:6px">'+horas.map((v,i)=>`<div title="${i}h: ${fmtM(v)}" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%"><div style="height:${(v/mxH*100).toFixed(1)}%;background:${gerCor(v/mxH)};border-radius:3px 3px 0 0;min-height:1px"></div></div>`).join('')+'</div><div style="display:flex;gap:3px;font-size:10px;color:#888;margin-top:3px">'+horas.map((_,i)=>`<div style="flex:1;text-align:center">${i%3===0?i+'h':''}</div>`).join('')+'</div>';
+  // mapa de calor dia × hora (pedidos)
+  const DH={};for(const l of LH){const k=dow(l.data)+'|'+l.hora;(DH[k]||(DH[k]=new Set())).add(l.empresa+'|'+l.canal+'|'+l.pedido);}
+  const mxDH=Math.max(1,...Object.values(DH).map(s=>s.size));
+  const matriz='<div style="display:grid;grid-template-columns:34px repeat(24,1fr);gap:2px;font-size:10px;margin-top:6px">'+'<div></div>'+Array.from({length:24},(_,i)=>`<div style="text-align:center;color:#888">${i%3===0?i:''}</div>`).join('')+[1,2,3,4,5,6,0].map(d=>`<div style="color:#555;align-self:center">${DS[d]}</div>`+Array.from({length:24},(_,hh)=>{const n=DH[d+'|'+hh]?.size||0;return `<div title="${DS[d]} ${hh}h: ${n} pedidos" style="height:16px;border-radius:2px;background:${n?gerCor(n/mxDH):'#f5f7fa'}"></div>`;}).join('')).join('')+'</div>';
+  const pico=horas.indexOf(Math.max(...horas)),melhorDia=[...wItens].sort((a,b)=>b.v-a.v)[0],piorDia=[...wItens].sort((a,b)=>a.v-b.v)[0];
+  const faixa=(a,b)=>horas.slice(a,b).reduce((s,v)=>s+v,0),totH=horas.reduce((s,v)=>s+v,0)||1;
+  h+=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px;margin-bottom:12px">`+
+    gerCard('Vendas por dia da semana',gerBarras(wItens,{fmt:fmtM,cor:'#00897b'}),'Média por dia (entre parênteses, quantas vezes o dia apareceu no período). Inclui todos os sites.')+
+    gerCard('Vendas por horário',LH.length?graficoH+`<div style="font-size:12px;color:#555;margin-top:8px">Pico às <b>${pico}h</b> · madrugada (0–6h) ${gerP(faixa(0,6),totH)} · manhã (6–12h) ${gerP(faixa(6,12),totH)} · tarde (12–18h) ${gerP(faixa(12,18),totH)} · noite (18–24h) ${gerP(faixa(18,24),totH)}</div>`:'<div style="color:#777;font-size:12.5px">O horário dos pedidos passa a ser lido na próxima rodada da apuração.</div>','Mercado Livre e Shopee (os outros sites não informam a hora do pedido).')+'</div>';
+  if(LH.length)h+=gerCard('Mapa de calor: dia × horário (pedidos)',matriz,'Bom para escolher horário de lives no TikTok, ofertas relâmpago e reforço de ADS.')+'<div style="height:12px"></div>';
+  // ── análises: curva ABC, produtos, concentração por site e frete por região
+  const S=gerAgreg(L,l=>(l.sku||'—').toUpperCase()),SA=gerAgreg(LA,l=>(l.sku||'—').toUpperCase()),desc={};for(const l of L)desc[(l.sku||'—').toUpperCase()]=desc[(l.sku||'—').toUpperCase()]||l.descricao;
+  const sk=Object.entries(S).sort((a,b)=>b[1].rec-a[1].rec);let ac=0,nA=0,nB=0;for(const [,x] of sk){ac+=x.rec;if(ac<=tot.rec*0.8)nA++;else if(ac<=tot.rec*0.95)nB++;}
+  const nC=sk.length-nA-nB;
+  const sobe=sk.map(([k,x])=>[k,x.rec-(SA[k]?.rec||0)]).sort((a,b)=>b[1]-a[1]);
+  const linhaSku=([k,v])=>`<tr style="border-top:1px solid #f0f0f0"><td style="padding:3px 0;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${shpEsc(desc[k]||'')}">${shpEsc(k)} · <span style="color:#666">${shpEsc((desc[k]||'').slice(0,40))}</span></td><td style="text-align:right;color:${v>=0?'#2e7d32':'#c62828'}">${v>=0?'+':'−'}${gerF(Math.abs(v))}</td></tr>`;
+  const prej=sk.filter(([,x])=>x.luc<0).sort((a,b)=>a[1].luc-b[1].luc).slice(0,8);
+  h+=`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin-bottom:12px">`+
+    gerCard('Curva ABC dos produtos',`<div style="display:flex;gap:10px;margin-bottom:8px">${[['A','80% do faturamento',nA,'#1565c0'],['B','próximos 15%',nB,'#64b5f6'],['C','últimos 5%',nC,'#cfd8dc']].map(([t,s,n,c])=>`<div style="flex:1;border-left:4px solid ${c};padding:4px 8px;background:#fafbfc;border-radius:4px"><div style="font-size:18px;font-weight:700">${gerN(n)}</div><div style="font-size:11px;color:#777">curva ${t}: ${s}</div></div>`).join('')}</div><div style="font-size:12px;color:#555">${gerN(nA)} SKUs (${gerP(nA,sk.length)} do catálogo que vendeu) fazem 80% do faturamento. Esses não podem faltar no estoque nem ficar fora de promoção.</div><table style="width:100%;font-size:12px;margin-top:8px">${sk.slice(0,8).map(([k,x])=>`<tr style="border-top:1px solid #f0f0f0"><td style="padding:3px 0;max-width:230px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${shpEsc(desc[k]||'')}">${shpEsc(k)} · <span style="color:#666">${shpEsc((desc[k]||'').slice(0,36))}</span></td><td style="text-align:right">${gerF(x.rec)}</td><td style="text-align:right;color:#777">${gerP(x.luc,x.rec)}</td></tr>`).join('')}</table>`,'Produtos pelo faturamento no período')+
+    gerCard('O que mais cresceu e mais caiu',`<table style="width:100%;font-size:12px">${sobe.slice(0,6).map(linhaSku).join('')}<tr><td colspan="2" style="height:8px"></td></tr>${sobe.slice(-6).reverse().map(linhaSku).join('')}</table>`,'Faturamento do SKU contra os mesmos dias do mês anterior')+
+    gerCard('Produtos com prejuízo',prej.length?`<table style="width:100%;font-size:12px">${prej.map(([k,x])=>`<tr style="border-top:1px solid #f0f0f0"><td style="padding:3px 0;max-width:230px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${shpEsc(desc[k]||'')}">${shpEsc(k)} · <span style="color:#666">${shpEsc((desc[k]||'').slice(0,36))}</span></td><td style="text-align:right">${gerN(x.np)} ped.</td><td style="text-align:right;color:#c62828">${gerF(x.luc)}</td></tr>`).join('')}</table>`:'<div style="color:#2e7d32;font-size:12.5px">Nenhum produto com prejuízo no período.</div>','Soma do lucro do SKU no período (com ADS do ML rateado)')+'</div>';
+  // ── leitura rápida
+  const ins=[];
+  if(melhorDia&&piorDia&&piorDia.v>0)ins.push(`<b>${melhorDia.n.split(' ')[0]}</b> é o dia mais forte (média de ${fmtM(melhorDia.v)} por dia) e <b>${piorDia.n.split(' ')[0]}</b> o mais fraco (${fmtM(piorDia.v)}): ${(melhorDia.v/piorDia.v).toLocaleString('pt-BR',{maximumFractionDigits:1})}× de diferença.`);
+  if(LH.length)ins.push(`O pico de pedidos é às <b>${pico}h</b>; ${gerP(faixa(18,24),totH)} das vendas saem à noite.`);
+  if(rankUF.length){const [u1,x1]=rankUF[0];ins.push(`<b>${GER_UF[u1]}</b> responde por ${gerP(x1.rec,totU)} do faturamento do ML. `+(()=>{const r=reg.filter(([,x])=>x.rec>0).map(([n,x])=>[n,x.luc/x.rec]).sort((a,b)=>a[1]-b[1]);return r.length>1?`A pior margem por região é no <b>${r[0][0]}</b> (${(r[0][1]*100).toLocaleString('pt-BR',{maximumFractionDigits:1})}%) e a melhor no <b>${r[r.length-1][0]}</b> (${(r[r.length-1][1]*100).toLocaleString('pt-BR',{maximumFractionDigits:1})}%), quase sempre pelo frete.`:'';})());}
+  const cML=C['Mercado Livre'];if(cML&&tot.rec)ins.push(`O Mercado Livre é ${gerP(cML.rec,tot.rec)} do faturamento${tot.rec&&cML.rec/tot.rec>0.6?': muita dependência de um site só':''}.`);
+  ins.push(`${gerN(nA)} SKUs fazem 80% do faturamento.`);
+  h=gerCard('Leitura rápida','<ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.6">'+ins.map(x=>'<li>'+x+'</li>').join('')+'</ul>')+'<div style="height:12px"></div>'+h;
+  el('am-ger').innerHTML=h;
+  gerMapa(U,val,fmtM,mxU);
+}
+async function gerMapa(U,val,fmtM,mx){
+  const box=el('ger-mapa');if(!box)return;
+  const tip=(u,x)=>`${GER_UF[u]||u}: ${x?fmtM(val(x))+' · '+gerN(x.np)+' ped. · margem '+gerP(x.luc,x.rec):'sem vendas'}`;
+  try{
+    if(!window.d3)await new Promise((ok,er)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js';s.onload=ok;s.onerror=er;document.head.append(s);});
+    if(!_ger.geo)_ger.geo=await fetch('https://cdn.jsdelivr.net/gh/codeforgermany/click_that_hood@main/public/data/brazil-states.geojson').then(r=>r.json());
+    const sig={};for(const f of _ger.geo.features){const p=f.properties||{};const nome=p.name||p.NOME||'';const u=p.sigla||Object.keys(GER_UF).find(k=>GER_UF[k].normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()===nome.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase());sig[nome]=u;f._uf=u;}
+    const W=box.clientWidth||460,H=Math.max(380,Math.round(W*0.95));
+    const proj=d3.geoMercator().fitSize([W,H],_ger.geo),path=d3.geoPath(proj);
+    box.innerHTML='';const svg=d3.select(box).append('svg').attr('width',W).attr('height',H);
+    const t=document.createElement('div');t.style.cssText='position:absolute;pointer-events:none;background:#0d1b2a;color:white;font-size:12px;padding:4px 8px;border-radius:5px;display:none;white-space:nowrap';box.append(t);
+    svg.selectAll('path').data(_ger.geo.features).enter().append('path').attr('d',path).attr('fill',f=>U[f._uf]?gerCor(val(U[f._uf])/mx):'#f1f3f6').attr('stroke','white').attr('stroke-width',1)
+      .on('mousemove',(ev,f)=>{const r=box.getBoundingClientRect();t.style.display='block';t.style.left=(ev.clientX-r.left+12)+'px';t.style.top=(ev.clientY-r.top+12)+'px';t.textContent=tip(f._uf,U[f._uf]);}).on('mouseleave',()=>t.style.display='none');
+    svg.selectAll('text').data(_ger.geo.features).enter().append('text').attr('x',f=>path.centroid(f)[0]).attr('y',f=>path.centroid(f)[1]+4).attr('text-anchor','middle').attr('font-size',10).attr('pointer-events','none')
+      .attr('fill',f=>U[f._uf]&&val(U[f._uf])/mx>0.35?'white':'#455a64').text(f=>f._uf||'');
+  }catch(e){
+    // sem internet para o mapa: grade com a posição aproximada de cada estado
+    box.innerHTML='<div style="display:grid;grid-template-columns:repeat(9,1fr);gap:3px">'+Array.from({length:7*9},(_,i)=>{const c=i%9,r=Math.floor(i/9);const u=Object.keys(GER_GRADE).find(k=>GER_GRADE[k][0]===c&&GER_GRADE[k][1]===r);
+      return u?`<div title="${shpEsc(tip(u,U[u]))}" style="aspect-ratio:1;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;background:${U[u]?gerCor(val(U[u])/mx):'#f1f3f6'};color:${U[u]&&val(U[u])/mx>0.35?'white':'#455a64'}">${u}</div>`:'<div></div>';}).join('')+'</div>';
+  }
+}
+
 // ══ Participação TikTok (variável da Rafaela): margem do TikTok no mês × faixas progressivas ══
 let _tk={mes:null,res:null,cfg:null,fim:null};
 async function tkCarregar(){
@@ -4356,11 +4475,12 @@ function tkRender(){
 let _dre={mes:null,lanc:[],cats:[],res:null,edit:null};
 const DRE_EMP=[['zagodini','Zagodini'],['mae','Com Amor de Mãe'],['lufe','Lufe']];
 function amVista(v){
-  for(const k of ['apu','dre','lanc','tk','bal']){el('am-'+k).style.display=v===k?'':'none';el('am-v-'+k).classList.toggle('on',v===k);}
+  for(const k of ['apu','dre','lanc','tk','bal','ger']){el('am-'+k).style.display=v===k?'':'none';el('am-v-'+k).classList.toggle('on',v===k);}
   const h=new Date(),mAt=h.getFullYear()+'-'+String(h.getMonth()+1).padStart(2,'0');
   if(v==='dre'){if(!_dre.mes)_dre.mes=mAt;dreCarregar();}
   if(v==='lanc'){if(!_lc.mes)_lc.mes=mAt;lancCarregar();}
   if(v==='tk'){if(!_tk.mes)_tk.mes=mAt;tkCarregar();}
+  if(v==='ger'){if(!_ger.mes)_ger.mes=mAt;gerCarregar();}
   if(v==='bal'){if(!_bal.mes){const d=new Date(h.getFullYear(),h.getMonth()-1,1);_bal.mes=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');}balCarregar();}
 }
 const dreMeses=(antes,depois)=>{const h=new Date(),L=[];for(let i=-depois;i<antes;i++){const d=new Date(h.getFullYear(),h.getMonth()-i,1);L.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'));}return L;};

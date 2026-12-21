@@ -124,6 +124,7 @@ function setFontes(f) { FONTES = f || {}; }
 const arqML = emp => path.join(DIR, `apmkt_ml_${emp}.json`);     // { ped: {id: pedido}, envio: {id: {custo, em}}, desc: {id: rebate} }
 const arqShp = emp => path.join(DIR, `apmkt_shp_${emp}.json`);   // { sn: pedido + escrow }
 const arqCanal = (emp, canal, ini, fim) => path.join(DIR, `apmkt_${canal}_${emp}_${ini}_${fim}.json`);
+const horaSP = iso => { if (!iso) return null; const h = Number(new Date(iso).toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false })); return isNaN(h) ? null : h % 24; };
 const diaSP = iso => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
 const diasEntre = (ini, fim) => { const out = []; for (let d = new Date(ini + 'T12:00:00Z'); d <= new Date(fim + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1)) out.push(d.toISOString().slice(0, 10)); return out; };
 async function paralelo(lista, n, fn) { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < lista.length) { const x = lista[i++]; await fn(x); } })); }
@@ -145,7 +146,7 @@ async function buscarML(empKey, ini, fim, job) {
       if (r.paging?.total != null) total = r.paging.total;
       for (const o of r.results || []) {
         if (vistos.has(o.id)) continue; vistos.add(o.id); doDia++;
-        C.ped[o.id] = { id: o.id, pack: o.pack_id || null, data: diaSP(o.date_created), status: o.status, ship: o.shipping?.id || null, cliente: o.buyer?.nickname || '',
+        C.ped[o.id] = { id: o.id, pack: o.pack_id || null, data: diaSP(o.date_created), ts: o.date_created, status: o.status, ship: o.shipping?.id || null, cliente: o.buyer?.nickname || '',
           total: +o.total_amount || 0, refund: (o.payments || []).reduce((a, p) => a + (+p.transaction_amount_refunded || 0), 0), desconto: (o.tags || []).includes('order_has_discount'),
           itens: (o.order_items || []).map(x => ({ sku: x.item?.seller_sku || x.item?.seller_custom_field || '', titulo: x.item?.title || '', q: +x.quantity || 1, pu: +x.unit_price || 0, fee: +x.sale_fee || 0 })) };
         ids.push(o.id);
@@ -161,13 +162,14 @@ async function buscarML(empKey, ini, fim, job) {
   const totEnvio = {}, diaEnvio = {}; for (const id of ids) { const o = C.ped[id]; if (!o.ship) continue; totEnvio[o.ship] = (totEnvio[o.ship] || 0) + (o.status === 'cancelled' ? 0 : o.total); diaEnvio[o.ship] = o.data; }
   const ate60 = d => d && Date.now() - Date.parse(d + 'T12:00:00Z') < 60 * 864e5;
   // relê também envios antigos (até 60 dias) que ainda não têm o tipo de logística: o bônus do Flex entrou depois
-  const envios = [...new Set(ids.map(id => C.ped[id].ship).filter(Boolean))].filter(sid => !C.envio[sid] || recente(C.envio[sid].data || '2000-01-01') || (C.envio[sid].lt === undefined && ate60(diaEnvio[sid])));
+  const envios = [...new Set(ids.map(id => C.ped[id].ship).filter(Boolean))].filter(sid => !C.envio[sid] || recente(C.envio[sid].data || '2000-01-01') || (C.envio[sid].uf === undefined && ate60(diaEnvio[sid])));
   let k = 0;
   await paralelo(envios, 4, async sid => {
     if (job.cancelar) return;
     try { const c = await ml(idx, '/shipments/' + sid + '/costs'), sh = await ml(idx, '/shipments/' + sid).catch(() => null);
       const f = require('./custos_ml').freteEnvio(sh, c, totEnvio[sid] || 0);
-      C.envio[sid] = { custo: f.custo, ...(f.bonusFlex ? { bonusFlex: f.bonusFlex } : {}), lt: f.lt, data: diaSP(new Date().toISOString()) }; } catch (e) {}
+      const ra = sh?.receiver_address || {};
+      C.envio[sid] = { custo: f.custo, ...(f.bonusFlex ? { bonusFlex: f.bonusFlex } : {}), lt: f.lt, uf: String(ra.state?.id || '').replace(/^BR-/, '') || null, cidade: ra.city?.name || null, data: diaSP(new Date().toISOString()) }; } catch (e) {}
     if (++k % 50 === 0) { job.fase = `Mercado Livre ${EMP[empKey].nome}: frete dos envios ${k}/${envios.length}`; gravarJson(arqML(empKey), C); }
   });
   const comDesc = ids.filter(id => C.ped[id].desconto && C.desc[id] === undefined);
@@ -199,7 +201,7 @@ async function buscarShopee(empKey, ini, fim, job) {
   for (let i = 0; i < sns.length; i += 50) {
     if (job.cancelar) throw new Error('Cancelado');
     const d = await sp.shopeeGet('/api/v2/order/get_order_detail', { order_sn_list: sns.slice(i, i + 50).join(','), response_optional_fields: 'item_list,order_status,create_time,buyer_username,total_amount' });
-    for (const o of d.response?.order_list || []) C[o.order_sn] = { ...(C[o.order_sn] || {}), sn: o.order_sn, data: diaSP(o.create_time * 1000), status: o.order_status, cliente: o.buyer_username || '', total: +o.total_amount || 0,
+    for (const o of d.response?.order_list || []) C[o.order_sn] = { ...(C[o.order_sn] || {}), sn: o.order_sn, data: diaSP(o.create_time * 1000), ts: new Date(o.create_time * 1000).toISOString(), status: o.order_status, cliente: o.buyer_username || '', total: +o.total_amount || 0,
       itens: (o.item_list || []).map(x => ({ sku: x.model_sku || x.item_sku || '', titulo: x.item_name || '', q: +x.model_quantity_purchased || 1, pu: +x.model_discounted_price || +x.model_original_price || 0 })) };
   }
   // repasse (escrow): definitivo quando o pedido está concluído; antes disso é estimado e é buscado de novo
@@ -496,7 +498,8 @@ async function calcular(empKey, ini, fim) {
         const [cu, origemCusto] = custoDe(x.sku, 'Mercado Livre', null, o.data);
         add({ empresa: E.nome, canal: 'Mercado Livre', data: o.data, pedido, pedidoCanal: String(o.id), situacao: o.status, cliente: o.cliente, sku: x.sku, descricao: x.titulo, qtd: x.q, precoUn: r2(x.pu), receita,
           custoUn: cu, origemCusto, cmv: (cu || 0) * x.q, comissao: x.fee * x.q - rebate * prop, taxa: 0, frete: freteOrd * prop, imposto: receita * aliq, embalagem: i === 0 ? emb : 0,
-          origemTaxa: 'ML (real)' + (rebate ? ' · rebate ML' : '') + (C.envio[o.ship] ? '' : ' · frete pendente'), _valPed: valPed, _devolucao: o.refund > 0 ? o.refund * prop : 0 });
+          origemTaxa: 'ML (real)' + (rebate ? ' · rebate ML' : '') + (C.envio[o.ship] ? '' : ' · frete pendente'), _valPed: valPed, _devolucao: o.refund > 0 ? o.refund * prop : 0,
+          hora: horaSP(o.ts), uf: C.envio[o.ship]?.uf || null, cidade: C.envio[o.ship]?.cidade || null, logistica: C.envio[o.ship]?.lt || null });
       });
     }
   }
@@ -541,7 +544,7 @@ async function calcular(empKey, ini, fim) {
         const prop = recTot > 0 ? x.receita / recTot : 1 / itens.length;
         const [cu, origemCusto] = custoDe(x.sku, 'Shopee', null, o.data);
         add({ empresa: E.nome, canal: 'Shopee', data: o.data, pedido: sn, pedidoCanal: sn, situacao: o.status, cliente: o.cliente, sku: x.sku, descricao: x.titulo, qtd: x.q, precoUn: r2(x.receita / (x.q || 1)), receita: x.receita,
-          custoUn: cu, origemCusto, cmv: (cu || 0) * x.q, comissao: com * prop, taxa: taxa * prop, frete: frete * prop, imposto: x.receita * aliq, embalagem: i === 0 ? emb : 0, origemTaxa: origem, _valPed: recTot, _reembolso: e?.reembolso ? r2(e.reembolso * prop) : 0 });
+          custoUn: cu, origemCusto, cmv: (cu || 0) * x.q, comissao: com * prop, taxa: taxa * prop, frete: frete * prop, imposto: x.receita * aliq, embalagem: i === 0 ? emb : 0, origemTaxa: origem, _valPed: recTot, _reembolso: e?.reembolso ? r2(e.reembolso * prop) : 0, hora: horaSP(o.ts) });
       });
     }
   }
