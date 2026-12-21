@@ -170,7 +170,21 @@ function extrairSKU(it) {
 let _multigetOff = 0;   // até quando o multiget /items?ids está recusado ("Resource deprecated"): vai direto no um a um
 async function ml(idx, path, params) {
   const token = getToken(idx);
-  if (path === '/items' && params?.ids && Date.now() < _multigetOff) return mlUmAUm(idx, params);
+  // multiget antigo (/items?ids= e /users?ids=) foi descontinuado pelo ML (prazo 25/10/2026): usa /items/bulk e /users/bulk
+  // e devolve no formato antigo [{code, body}] para o resto do painel não mudar
+  if ((path === '/items' || path === '/users') && params?.ids) {
+    if (path === '/items' && Date.now() < _multigetOff) return mlUmAUm(idx, params);
+    const q = { ...params };
+    if (q.attributes) q.attributes = String(q.attributes).split(',').map(a => a.trim()).filter(Boolean).map(a => a.startsWith('body.') ? a : 'body.' + a).join(',');
+    try {
+      const r = await ml(idx, path + '/bulk', q);
+      return (Array.isArray(r) ? r : []).map(x => ({ code: x.status_code || x.code || (x.body ? 200 : 500), body: x.body }));
+    } catch (e) {
+      if (path !== '/items') throw e;
+      _multigetOff = Date.now() + 600e3;   // bulk falhou: um a um por 10 min
+      return mlUmAUm(idx, params);
+    }
+  }
   const url = BASE + path + (params && Object.keys(params).length ? '?' + new URLSearchParams(params).toString() : '');
   // o ML às vezes responde 403 "Resource deprecated", 429 ou 5xx de passagem: tenta de novo antes de desistir
   for (let t = 0; ; t++) {
