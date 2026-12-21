@@ -306,8 +306,19 @@ async function coletarTiny(cfg, hoje) {
   salvarCanalTiny();
   // Shopee da Lufe conectada no painel: hora da compra (corte das 12h) e Entrega Direta direto da Shopee
   const shp = linhas.filter(l => l.canal === 'Shopee' && l.num);
-  if (shp.length && await statusShopee('lufe', [...new Set(shp.map(l => l.num))])) {
+  const st = shp.length ? await statusShopee('lufe', [...new Set(shp.map(l => l.num))]) : null;
+  if (st) {
     for (const l of shp) { l.criado = _criadoShp[l.num]; l.limiteEnvio = _limShp[l.num]; l.direta = /entrega direta|direct/i.test(_carrierShp[l.num] || ''); }
+    // O Tiny nem sempre passa para "Enviado" depois da coleta: o status da Shopee manda.
+    // Já coletado/entregue → sai das etapas (conta como enviado se foi coletado hoje); cancelado/devolução → não conta.
+    const diaSP = ts => ts ? new Date(ts * 1000).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) : '';
+    for (let i = linhas.length - 1; i >= 0; i--) {
+      const l = linhas[i]; if (l.canal !== 'Shopee' || !l.num || l.tipo === 'enviado') continue;
+      const x = st[l.num]; if (!x) continue;
+      if (['SHIPPED', 'TO_CONFIRM_RECEIVE', 'COMPLETED'].includes(x)) {
+        if (diaSP(_coletadoShp[l.num]) === hoje) linhas[i] = { tipo: 'enviado', canal: 'Shopee', prazo: 'hoje' }; else linhas.splice(i, 1);
+      } else if (['CANCELLED', 'IN_CANCEL', 'TO_RETURN'].includes(x)) linhas.splice(i, 1);
+    }
   }
   return linhas;
 }
