@@ -167,23 +167,20 @@ function extrairSKU(it) {
   return null;
 }
 
+let _multigetOff = 0;   // até quando o multiget /items?ids está recusado ("Resource deprecated"): vai direto no um a um
 async function ml(idx, path, params) {
   const token = getToken(idx);
+  if (path === '/items' && params?.ids && Date.now() < _multigetOff) return mlUmAUm(idx, params);
   const url = BASE + path + (params && Object.keys(params).length ? '?' + new URLSearchParams(params).toString() : '');
   // o ML às vezes responde 403 "Resource deprecated", 429 ou 5xx de passagem: tenta de novo antes de desistir
   for (let t = 0; ; t++) {
     try { const r = await axios.get(url, { headers: { Authorization: 'Bearer ' + token } }); return r.data; }
     catch (e) {
       const st = e.response?.status, dep = st === 403 && /deprecated/i.test(JSON.stringify(e.response?.data || ''));
-      if (t >= 4 && dep && path === '/items' && params?.ids) {
-        // multiget recusado ("Resource deprecated") mesmo depois das repetições: busca um a um no mesmo formato [{code, body}]
-        const out = [];
-        for (const id of String(params.ids).split(',')) {
-          try { out.push({ code: 200, body: await ml(idx, '/items/' + id, params.attributes ? { attributes: params.attributes } : {}) }); }
-          catch (e2) { out.push({ code: e2.response?.status || 500, body: { id, error: e2.message } }); }
-          await new Promise(r => setTimeout(r, 120));   // um a um sem rajada (rajada dá 429 local_rate_limited)
-        }
-        return out;
+      if (t >= 2 && dep && path === '/items' && params?.ids) {
+        // multiget recusado ("Resource deprecated") mesmo depois das repetições: por 1 h busca um a um no mesmo formato [{code, body}]
+        _multigetOff = Date.now() + 3600e3;
+        return mlUmAUm(idx, params);
       }
       // 429 (local_rate_limited): espera mais e tenta mais vezes (~2 min no total) antes de derrubar a conta inteira
       const max = st === 429 ? 8 : 4;
@@ -191,6 +188,21 @@ async function ml(idx, path, params) {
       await new Promise(r => setTimeout(r, st === 429 ? Math.min(30000, 2000 * 2 ** t) : 1500 * (t + 1)));
     }
   }
+}
+
+async function mlUmAUm(idx, params) {
+  const ids = String(params.ids).split(','), out = new Array(ids.length);
+  let k = 0;
+  // 3 de cada vez, com pausa curta: rápido o bastante e sem rajada (rajada dá 429 local_rate_limited)
+  await Promise.all([0, 1, 2].map(async () => {
+    while (k < ids.length) {
+      const j = k++, id = ids[j];
+      try { out[j] = { code: 200, body: await ml(idx, '/items/' + id, params.attributes ? { attributes: params.attributes } : {}) }; }
+      catch (e2) { out[j] = { code: e2.response?.status || 500, body: { id, error: e2.message } }; }
+      await new Promise(r => setTimeout(r, 100));
+    }
+  }));
+  return out;
 }
 
 // Vendedores concorrentes (cache de 24h — o mesmo concorrente costuma ganhar vários catálogos)
