@@ -181,11 +181,14 @@ async function ml(idx, path, params) {
         for (const id of String(params.ids).split(',')) {
           try { out.push({ code: 200, body: await ml(idx, '/items/' + id, params.attributes ? { attributes: params.attributes } : {}) }); }
           catch (e2) { out.push({ code: e2.response?.status || 500, body: { id, error: e2.message } }); }
+          await new Promise(r => setTimeout(r, 120));   // um a um sem rajada (rajada dá 429 local_rate_limited)
         }
         return out;
       }
-      if (t >= 4 || !(dep || st === 429 || st >= 500 || !st)) throw e;
-      await new Promise(r => setTimeout(r, 1500 * (t + 1)));
+      // 429 (local_rate_limited): espera mais e tenta mais vezes (~2 min no total) antes de derrubar a conta inteira
+      const max = st === 429 ? 8 : 4;
+      if (t >= max || !(dep || st === 429 || st >= 500 || !st)) throw e;
+      await new Promise(r => setTimeout(r, st === 429 ? Math.min(30000, 2000 * 2 ** t) : 1500 * (t + 1)));
     }
   }
 }
