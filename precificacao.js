@@ -68,7 +68,8 @@ function mlFrete(T, peso, preco) {
  *  Sem peso cadastrado: média real dos seus pedidos na faixa de preço (financeiro da Amazon) → frete informado na linha. */
 function freteAz(p, preco, peso) {
   if (!(preco >= 79)) return 0;
-  const w = p.pesoErp > 0 ? p.pesoErp : (peso ?? p.peso);   // peso do ERP (maior entre real e cúbico) vem antes do peso da linha
+  // peso do ERP (maior entre real e cúbico) vem antes do peso da linha — mas acima de 100 kg é cadastro em gramas no ERP (ex.: 1500 = 1,5 kg): ignora
+  const w = p.pesoErp > 0 && p.pesoErp <= 100 ? p.pesoErp : (peso ?? p.peso);
   const kg = w > 0 ? w + 0.02 : null;
   if (kg != null) {
     const LIM = [0.25, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -436,7 +437,7 @@ async function montar(idx) {
       // Margem do painel pela regra de cada canal (tarifas copiadas das fórmulas da planilha), com o custo do ERP
       // (ou o Custo do painel), imposto e insumos da empresa. "Preço p/ meta" = menor preço ,99 que dá a meta.
       if (F.pesoErpFalta) { const zz = v => K(v).replace(/^0+(?=.)/, ''), q = zz(L.sku), P = F.pesoErpFalta;
-        L.pesoErpFalta = P.naoAchados.some(x => zz(x) === q) ? 'código não achado no ' + erpNome : P.semPeso.some(x => zz(x) === q) ? 'sem peso no ' + erpNome : P.semMedidas.some(x => zz(x) === q) ? 'sem medidas da embalagem no ' + erpNome : null; }
+        L.pesoErpFalta = P.naoAchados.some(x => zz(x) === q) ? 'código não achado no ' + erpNome : P.semPeso.some(x => zz(x) === q) ? 'sem peso no ' + erpNome : P.semMedidas.some(x => zz(x) === q) ? 'sem medidas da embalagem no ' + erpNome : (P.pesoGramas || []).some(x => zz(x) === q) ? 'peso no ' + erpNome + ' parece em gramas (acima de 100 kg)' : null; }
       if (A.tipo === 'amazon') { L.p = { ...(L.p || {}) }; delete L.p.dbaSku; delete L.p.dbaFaixas; Object.assign(L.p, dbaLoja(idx, L.sku, L.preco)); }
       if (A.tipo !== 'base') {
         const custo = L.custo ?? L.custoErp, Lw = { ...L, peso: L.peso ?? L.pesoRef };   // o custo do painel é o oficial (é ele que atualiza o ERP)
@@ -817,7 +818,7 @@ function completarPesos(idx) {
 const _pesoAz = {};
 function pesosAmazonErp(idx) {
   if (_pesoAz[idx]?.rodando) return _pesoAz[idx];
-  const st = _pesoAz[idx] = { rodando: true, inicio: new Date().toISOString(), feitos: 0, semPeso: [], semMedidas: [], naoAchados: [] };
+  const st = _pesoAz[idx] = { rodando: true, inicio: new Date().toISOString(), feitos: 0, semPeso: [], semMedidas: [], naoAchados: [], pesoGramas: [] };
   (async () => {
     const z = v => K(v).replace(/^0+(?=.)/, ''), skus = new Set();
     for (const A of fotografia(idx).abas) if (A.tipo === 'amazon') for (const L of A.linhas) if (L.sku) skus.add(L.sku);
@@ -830,12 +831,12 @@ function pesosAmazonErp(idx) {
     for (const sku of skus) {
       let i = null; for (let t = 0; t < 3 && !i?.nome; t++) { if (t) await new Promise(r => setTimeout(r, 4000)); try { i = await buscarItem(idx, sku); } catch (e) {} }   // ERP com limite de chamadas: repete antes de dar como não achado
       if (i) { res[z(sku)] = i; st.feitos++;
-        if (!i.nome) st.naoAchados.push(sku); else if (!(i.pesoReal > 0)) st.semPeso.push(sku); else if (!(i.pesoCubico > 0)) st.semMedidas.push(sku); }
+        if (!i.nome) st.naoAchados.push(sku); else if (!(i.pesoReal > 0)) st.semPeso.push(sku); else if (i.pesoReal > 100) st.pesoGramas.push(sku); else if (!(i.pesoCubico > 0)) st.semMedidas.push(sku); }
       await new Promise(r => setTimeout(r, idx === 2 ? 2200 : 700));
       if (++k % 50 === 0) aplicar();
     }
     st.gravados = aplicar();
-    { const F = fotografia(idx); F.pesoErpFalta = { em: new Date().toISOString(), semPeso: st.semPeso, semMedidas: st.semMedidas, naoAchados: st.naoAchados }; try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} }
+    { const F = fotografia(idx); F.pesoErpFalta = { em: new Date().toISOString(), semPeso: st.semPeso, semMedidas: st.semMedidas, naoAchados: st.naoAchados, pesoGramas: st.pesoGramas }; try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} }
   })().catch(e => { st.erro = e.message; }).finally(() => { st.rodando = false; st.fim = new Date().toISOString(); });
   return st;
 }
