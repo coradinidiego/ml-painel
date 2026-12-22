@@ -437,7 +437,7 @@ async function montar(idx) {
       // Margem do painel pela regra de cada canal (tarifas copiadas das fórmulas da planilha), com o custo do ERP
       // (ou o Custo do painel), imposto e insumos da empresa. "Preço p/ meta" = menor preço ,99 que dá a meta.
       if (F.pesoErpFalta) { const zz = v => K(v).replace(/^0+(?=.)/, ''), q = zz(L.sku), P = F.pesoErpFalta;
-        L.pesoErpFalta = P.naoAchados.some(x => zz(x) === q) ? 'código não achado no ' + erpNome : P.semPeso.some(x => zz(x) === q) ? 'sem peso no ' + erpNome : P.semMedidas.some(x => zz(x) === q) ? 'sem medidas da embalagem no ' + erpNome : (P.pesoGramas || []).some(x => zz(x) === q) ? 'peso no ' + erpNome + ' parece em gramas (acima de 100 kg)' : null; }
+        L.pesoErpFalta = P.naoAchados.some(x => zz(x) === q) ? 'código não achado no ' + erpNome : P.semPeso.some(x => zz(x) === q) ? 'sem peso no ' + erpNome : P.semMedidas.some(x => zz(x) === q) ? 'sem medidas da embalagem no ' + erpNome : (P.pesoGramas || []).some(x => zz(x) === q) ? 'peso no ' + erpNome + ' parece em gramas (acima de 100 kg)' + (L.p?.pesoFonte ? ' — usando o do anúncio do ML' : '') : null; }
       if (A.tipo === 'amazon') { L.p = { ...(L.p || {}) }; delete L.p.dbaSku; delete L.p.dbaFaixas; Object.assign(L.p, dbaLoja(idx, L.sku, L.preco)); }
       if (A.tipo !== 'base') {
         const custo = L.custo ?? L.custoErp, Lw = { ...L, peso: L.peso ?? L.pesoRef };   // o custo do painel é o oficial (é ele que atualiza o ERP)
@@ -825,7 +825,7 @@ function pesosAmazonErp(idx) {
     st.total = skus.size; const res = {};
     const aplicar = () => { const F = fotografia(idx); let n = 0;
       for (const A of F.abas) if (A.tipo === 'amazon') for (const L of A.linhas) { const r = res[z(L.sku)]; if (!r) continue;
-        L.p = { ...(L.p || {}) }; if (r.peso > 0) { L.p.pesoErp = r.peso; L.p.pesoErpReal = r.pesoReal; L.p.pesoErpCub = r.pesoCubico; n++; } else { delete L.p.pesoErp; delete L.p.pesoErpReal; delete L.p.pesoErpCub; } }
+        L.p = { ...(L.p || {}) }; if (r.peso > 0 && r.peso <= 100) { L.p.pesoErp = r.peso; L.p.pesoErpReal = r.pesoReal; L.p.pesoErpCub = r.pesoCubico; if (r.fonte) L.p.pesoFonte = r.fonte; else delete L.p.pesoFonte; n++; } else { delete L.p.pesoErp; delete L.p.pesoErpReal; delete L.p.pesoErpCub; } }
       try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} return n; };
     let k = 0;
     for (const sku of skus) {
@@ -834,6 +834,23 @@ function pesosAmazonErp(idx) {
         if (!i.nome) st.naoAchados.push(sku); else if (!(i.pesoReal > 0)) st.semPeso.push(sku); else if (i.pesoReal > 100) st.pesoGramas.push(sku); else if (!(i.pesoCubico > 0)) st.semMedidas.push(sku); }
       await new Promise(r => setTimeout(r, idx === 2 ? 2200 : 700));
       if (++k % 50 === 0) aplicar();
+    }
+    // peso do ERP cadastrado em gramas (acima de 100 kg): usa o peso e as medidas da embalagem do anúncio do Mercado Livre
+    if (st.pesoGramas.length && _ml) {
+      let uid = null; try { uid = (await _ml(idx, '/users/me')).id; } catch (e) {}
+      for (const sku of uid ? st.pesoGramas : []) {
+        try {
+          const ids = (await _ml(idx, '/users/' + uid + '/items/search', { seller_sku: sku })).results || [];
+          for (const id of ids) {
+            const it = await _ml(idx, '/items/' + id, { include_attributes: 'all' });
+            const v = k => parseFloat(String(it.attributes?.find(a => a.id === k)?.value_name || '').replace(',', '.')) || 0;
+            const g = v('SELLER_PACKAGE_WEIGHT'), c = v('SELLER_PACKAGE_LENGTH'), l = v('SELLER_PACKAGE_WIDTH'), h = v('SELLER_PACKAGE_HEIGHT');
+            if (!(g > 0)) continue;
+            const real = g / 1000, cub = c && l && h ? Math.round(c * l * h / 6000 * 1000) / 1000 : 0;
+            res[z(sku)] = { ...res[z(sku)], peso: Math.max(real, cub), pesoReal: real, pesoCubico: cub, fonte: 'ML ' + id }; st.doMl = (st.doMl || 0) + 1; break;
+          }
+        } catch (e) {}
+      }
     }
     st.gravados = aplicar();
     { const F = fotografia(idx); F.pesoErpFalta = { em: new Date().toISOString(), semPeso: st.semPeso, semMedidas: st.semMedidas, naoAchados: st.naoAchados, pesoGramas: st.pesoGramas }; try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} }
