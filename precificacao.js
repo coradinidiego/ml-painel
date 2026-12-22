@@ -826,7 +826,7 @@ function pesosAmazonErp(idx) {
     const aplicar = () => { const F = fotografia(idx); let n = 0;
       for (const A of F.abas) if (A.tipo === 'amazon') for (const L of A.linhas) { const r = res[z(L.sku)]; if (!r) continue;
         L.p = { ...(L.p || {}) }; if (r.peso > 0 && r.peso <= 100) { L.p.pesoErp = r.peso; L.p.pesoErpReal = r.pesoReal; L.p.pesoErpCub = r.pesoCubico; if (r.fonte) L.p.pesoFonte = r.fonte; else delete L.p.pesoFonte; n++; } else { delete L.p.pesoErp; delete L.p.pesoErpReal; delete L.p.pesoErpCub; } }
-      try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} return n; };
+      try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} delete _cache[idx]; return n; };
     let k = 0;
     for (const sku of skus) {
       let i = null; for (let t = 0; t < 3 && !i?.nome; t++) { if (t) await new Promise(r => setTimeout(r, 4000)); try { i = await buscarItem(idx, sku); } catch (e) {} }   // ERP com limite de chamadas: repete antes de dar como não achado
@@ -853,7 +853,7 @@ function pesosAmazonErp(idx) {
       }
     }
     st.gravados = aplicar();
-    { const F = fotografia(idx); F.pesoErpFalta = { em: new Date().toISOString(), semPeso: st.semPeso, semMedidas: st.semMedidas, naoAchados: st.naoAchados, pesoGramas: st.pesoGramas }; try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {} }
+    { const F = fotografia(idx); F.pesoErpFalta = { em: new Date().toISOString(), semPeso: st.semPeso, semMedidas: st.semMedidas, naoAchados: st.naoAchados, pesoGramas: st.pesoGramas }; try { fs.writeFileSync(arq(idx), JSON.stringify(F)); } catch (e) {}  delete _cache[idx]; }
   })().catch(e => { st.erro = e.message; }).finally(() => { st.rodando = false; st.fim = new Date().toISOString(); });
   return st;
 }
