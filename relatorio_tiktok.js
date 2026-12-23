@@ -8,7 +8,7 @@
  *  - cálculo por faixa, resultado por empresa, vendas por dia (gráfico)
  *  - produtos que mais venderam / com margem negativa e a lista de pedidos com a situação do repasse
  *
- *  GET /relatorio/tiktok.pdf?mes=AAAA-MM   (padrão: mês atual)
+ *  GET /relatorio/tiktok.pdf?mes=AAAA-MM[&emp=mae|zagodini|lufe]   (padrão: mês atual, três empresas)
  */
 const fs = require('fs');
 const path = require('path');
@@ -30,12 +30,13 @@ const variavel = (mc, F) => F.reduce((s, [de, ate, p]) => s + Math.max(0, Math.m
 const situacao = o => /repasse real/.test(o || '') ? 'liq' : /estimativa do TikTok/.test(o || '') ? 'est' : 'sem';
 
 // ─── Dados ───────────────────────────────────────────────────────────────────
-async function mesDados(m, cfg) {
+const NOME_EMP = { todas: 'Zagodini · Com Amor de Mãe · Lufe', zagodini: 'Zagodini', mae: 'Com Amor de Mãe', lufe: 'Lufe' };
+async function mesDados(m, cfg, emp = 'todas') {
   const A = require('./apuracao_mkt');
   const [y, mm] = m.split('-').map(Number), ult = new Date(Date.UTC(y, mm, 0)).getUTCDate();
   const hoje = ymd(hojeSP()), fimMes = `${m}-${pad(ult)}`, fim = fimMes < hoje ? fimMes : hoje, ini = `${m}-01`;
   if (ini > fim) return null;
-  const r = await A.resultado({ emp: 'todas', ini, fim, canal: 'TikTok' });
+  const r = await A.resultado({ emp, ini, fim, canal: 'TikTok' });
   const L = (r.linhas || []).filter(l => l.canal === 'TikTok');
   const T = { fat: 0, cmv: 0, imp: 0, tx: 0, qtd: 0 }, E = {}, P = {}, prod = {}, dia = {};
   for (const l of L) {
@@ -52,7 +53,7 @@ async function mesDados(m, cfg) {
   const ads = cfg.ads?.[m] || 0, F = cfg.faixas || FAIXAS_PADRAO;
   const mc = T.fat - T.cmv - T.imp - T.tx - ads, vr = variavel(mc, F);
   const pedidos = Object.values(P).sort((a, b) => a.data < b.data ? -1 : a.data > b.data ? 1 : 0);
-  return { m, ini, fim, fechado: fimMes < hoje, ult, T, E, ads, F, mc, vr, pedidos, prod: Object.values(prod), dia, pendentes: r.pendentes || [],
+  return { m, emp, ini, fim, fechado: fimMes < hoje, ult, T, E, ads, F, mc, vr, pedidos, prod: Object.values(prod), dia, pendentes: r.pendentes || [],
     nLiq: pedidos.filter(p => p.sit === 'liq').length, nEst: pedidos.filter(p => p.sit === 'est').length, nSem: pedidos.filter(p => p.sit === 'sem').length };
 }
 
@@ -74,7 +75,7 @@ function gerarPDF(R, ant) {
     doc.rect(0, 0, doc.page.width, 78).fill(C.roxo);
     doc.fill('#FFF').font('Helvetica-Bold').fontSize(20).text('Participação TikTok Shop', X0, 18);
     doc.font('Helvetica').fontSize(11).text(nomeMes(R.m).replace(/^./, c => c.toUpperCase()) + '  ·  vendas de 01 a ' + dmy(R.fim) + (R.fechado ? ' (mês fechado)' : ' (mês em andamento — parcial)'), X0, 44);
-    doc.fontSize(8.5).fillOpacity(0.8).text('Zagodini · Com Amor de Mãe · Lufe   ·   gerado em ' + hojeSP().toISOString().slice(0, 16).replace(/(\d+)-(\d+)-(\d+)T/, '$3/$2/$1 às '), X0, 60).fillOpacity(1);
+    doc.fontSize(8.5).fillOpacity(0.8).text((R.emp !== 'todas' ? 'Somente ' : '') + NOME_EMP[R.emp] + '   ·   gerado em ' + hojeSP().toISOString().slice(0, 16).replace(/(\d+)-(\d+)-(\d+)T/, '$3/$2/$1 às '), X0, 60).fillOpacity(1);
     y = 92;
 
     // situação do valor
@@ -208,12 +209,13 @@ function gerarPDF(R, ant) {
   });
 }
 
-async function gerar(m) {
+async function gerar(m, emp = 'todas') {
+  if (!NOME_EMP[emp]) emp = 'todas';
   const cfg = lerPart(); cfg.faixas ||= FAIXAS_PADRAO;
   const [y, mm] = m.split('-').map(Number), pm = mm === 1 ? `${y - 1}-12` : `${y}-${pad(mm - 1)}`;
-  const R = await mesDados(m, cfg);
+  const R = await mesDados(m, cfg, emp);
   if (!R) throw new Error('mês sem vendas ainda');
-  let ant = null; try { ant = await mesDados(pm, cfg); } catch (e) {}
+  let ant = null; try { ant = await mesDados(pm, cfg, emp); } catch (e) {}
   return gerarPDF(R, ant);
 }
 
@@ -222,9 +224,9 @@ module.exports = function (app) {
     if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
     const h = hojeSP(), m = /^\d{4}-\d{2}$/.test(req.query.mes || '') ? req.query.mes : `${h.getUTCFullYear()}-${pad(h.getUTCMonth() + 1)}`;
     try {
-      const pdf = await gerar(m);
+      const emp = String(req.query.emp || 'todas'), pdf = await gerar(m, emp);
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="Participacao TikTok ${m}.pdf"`);
+      res.setHeader('Content-Disposition', `inline; filename="Participacao TikTok ${m}${NOME_EMP[emp] && emp !== 'todas' ? ' ' + emp : ''}.pdf"`);
       res.send(pdf);
     } catch (e) { res.status(500).send('Erro ao gerar o relatório: ' + e.message); }
   });
@@ -232,7 +234,7 @@ module.exports = function (app) {
   app.post('/relatorio/tiktok/enviar', async (req, res) => {
     if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' });
     const m = String(req.query.mes || ''); if (!/^\d{4}-\d{2}$/.test(m)) return res.status(400).json({ erro: 'mes=AAAA-MM' });
-    try { const pdf = await gerar(m); res.json({ ok: true, r: await require('./telegram').sendTelegramDocument(pdf, `Participacao TikTok ${m}.pdf`, 'Participação TikTok — ' + nomeMes(m)) }); }
+    try { const emp = NOME_EMP[req.query.emp] ? String(req.query.emp) : 'todas', so = emp !== 'todas' ? ' — ' + NOME_EMP[emp] : ''; const pdf = await gerar(m, emp); res.json({ ok: true, r: await require('./telegram').sendTelegramDocument(pdf, `Participacao TikTok ${m}${so}.pdf`, 'Participação TikTok — ' + nomeMes(m) + so) }); }
     catch (e) { res.status(500).json({ erro: e.message }); }
   });
 };
