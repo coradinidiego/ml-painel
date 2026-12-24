@@ -13,7 +13,8 @@
  *   manter     dando lucro com ACOS confortável (só contagem / lista)
  *   aprendizagem  campanha criada ou alterada (ROAS/orçamento, pelo painel ou direto no ML) há menos de 7 dias: nenhuma sugestão de
  *              ajuste de ROAS, orçamento ou saída por prejuízo — o ML avisa ~7 dias de aprendizagem após cada mudança e os números
- *              de 7/15 dias ainda são de antes dela. Continua valendo tirar anúncio sem venda ou sem margem.
+ *              de 7/15 dias ainda são de antes dela. Anúncio sem venda em campanha própria também espera a aprendizagem
+ *              acabar; continua valendo tirar anúncio sem margem (ou sem venda numa campanha com outros anúncios).
  *   voltar     saiu do ADS (pelo painel ou direto no ML) e passou a quarentena (30 dias; 90 se saiu de novo pelo mesmo motivo)
  *              e o que causou a saída mudou → volta em modo teste (R$ 10/dia, ACOS alvo = 1/3 da margem)
  *                semvenda: vendas orgânicas 15d ≥ 3 e ≥ 1,5× as da saída · margem: margem ≥ 12%
@@ -263,10 +264,14 @@ function planoConta(c, Q, S, L60) {   // Q = 15 dias, S = 7 dias, L60 = { dias, 
       // voltou ao ADS (pelo painel ou direto no ML, ex.: campanha própria criada): sai da quarentena
       { const L = SAIDAS[c.idx + '|' + x.id], u = L?.[L.length - 1];
         if (u?.tipo === 'saida') { if (u.pendente || (u.data === diaSP() && !/painel|tarefa/.test(u.motivo || ''))) { L.pop(); if (!L.length) delete SAIDAS[c.idx + '|' + x.id]; gravar(ARQ_SAIDAS, SAIDAS); } else registrarVolta(c.idx, x.id); } }   // pausa de instantes do ML: não era saída
-      if (x.custo >= 5 && !x.unidadesAds) { recs.push({ ...b, tipo: 'remover', peso: x.custo, motivo: `R$ ${x.custo.toFixed(2)} em 15 dias sem nenhuma venda pelo ADS` }); continue; }
+      // campanha própria em aprendizagem (criada/alterada há menos de 7 dias): o gasto sem venda é de antes do ajuste ou do próprio
+      // aprendizado — não manda tirar; espera o ML estabilizar (aparece em "Campanhas novas ou alteradas")
+      const aprendSemVenda = !x.unidadesAds && b.campanha?.individual ? emAprendizagem(b.campanha) : null;
+      if (x.custo >= 5 && !x.unidadesAds) { if (aprendSemVenda) continue; recs.push({ ...b, tipo: 'remover', peso: x.custo, motivo: `R$ ${x.custo.toFixed(2)} em 15 dias sem nenhuma venda pelo ADS` }); continue; }
       if (m != null && m < 5 && x.custo >= 3 && (x.lucroAds ?? 0) <= 0) { recs.push({ ...b, tipo: 'remover', peso: x.custo, motivo: `margem de ${m}% não comporta ADS (R$ ${x.custo.toFixed(2)} gastos em 15 dias)` }); continue; }
       // cauda: gastou no período longo (60 dias) mais que o lucro de 1 unidade e não vendeu nada pelo ADS
       { const z = L60?.itens?.[x.id], lim = Math.max(2, x.margem?.lucro > 0 ? x.margem.lucro : 3);
+        if (z && !z.un && !x.unidadesAds && z.custo >= lim && aprendSemVenda) continue;
         if (z && !z.un && !x.unidadesAds && z.custo >= lim) { recs.push({ ...b, tipo: 'remover', peso: z.custo, motivo: `R$ ${z.custo.toFixed(2)} em ${L60.dias} dias sem nenhuma venda pelo ADS — já gastou mais que o lucro de 1 unidade (R$ ${lim.toFixed(2)})` }); continue; } }
       // ACOS bem abaixo da margem mas "prejuízo": o preço que vendeu não bate com o de hoje (variação/kit) — não recomenda no escuro
       const incoerente = x.acos != null && m != null && x.acos < m * 0.7;
