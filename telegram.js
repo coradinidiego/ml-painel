@@ -31,7 +31,12 @@ function precisaLembrete(a) { return a && a.lembretes < LEMBRETES_MAX && Date.no
 // "&" solto (ex.: "Lufe Casa & Decoração") quebra o HTML do Telegram e a mensagem inteira é recusada
 const ampSolto = t => String(t ?? '').replace(/&(?!(amp|lt|gt|quot|#\d+|#x[0-9a-f]+);)/gi, '&amp;');
 async function sendTelegramTo(chatId, msg, replyMarkup) {
-  const r = await enviarTo(chatId, ampSolto(msg), replyMarkup, true);
+  let r = await enviarTo(chatId, ampSolto(msg), replyMarkup, true);
+  // falha passageira (rede, limite de envio 429, erro 5xx do Telegram): tenta de novo até 3 vezes para o aviso não se perder
+  for (let t = 0; t < 3 && !r.ok && (r.erro || r.raw || r.error_code === 429 || r.error_code >= 500); t++) {
+    await new Promise(z => setTimeout(z, Math.min(30, (r.parameters?.retry_after || 2 * (t + 1))) * 1000));
+    r = await enviarTo(chatId, ampSolto(msg), replyMarkup, true);
+  }
   // HTML inválido mesmo assim (ex.: "<" solto): manda como texto simples para o aviso não se perder
   if (!r.ok && /parse entities|can't parse/i.test(r.description || '')) { console.warn('[telegram] HTML inválido, enviando como texto:', r.description); return enviarTo(chatId, String(msg).replace(/<\/?(b|i|u|s|code|pre|a)( [^>]*)?>/g, ''), replyMarkup, false); }
   if (!r.ok) console.warn('[telegram] falhou:', r.description || r.erro || r.raw);
