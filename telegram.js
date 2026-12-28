@@ -234,6 +234,12 @@ async function processarRespostas() {
         continue;
       }
       const msg = update.message;
+      // /consulta <pergunta> → Assistente (Claude) responde no mesmo chat; só chats autorizados; não trava a leitura das outras respostas
+      const cm = msg?.text && String(msg.text).match(/^\/consulta(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+      if (cm) {
+        if (CHAT_IDS.map(x => String(x).trim()).includes(String(msg.chat?.id))) require('./agente').telegram(msg.chat.id, cm[1] || '', t => sendTelegramTo(msg.chat.id, t)).catch(e => console.warn('[agente/telegram]', e.message));
+        continue;
+      }
       if (!msg || !msg.reply_to_message) continue;
       
       const texto = msg.reply_to_message.text || '';

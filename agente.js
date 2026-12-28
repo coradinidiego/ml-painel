@@ -10,6 +10,7 @@
  *  - Teto de gasto por dia (AGENTE_TETO_DIA, em dólar; padrão 5) e registro em DATA_DIR/agente_log.json.
  *
  *  Variáveis: ANTHROPIC_API_KEY · AGENTE_MODELO (padrão claude-sonnet-5-6) · AGENTE_TETO_DIA
+ *  Telegram: /consulta <pergunta> no chat dos alertas (telegram.js chama agente.telegram) — acesso de administrador.
  *  Rotas: GET /agente/status · POST /agente/perguntar { mensagens:[{role,content}] } · GET /agente/ui.js · GET /agente/log
  */
 const fs = require('fs');
@@ -68,7 +69,7 @@ const _cache = new Map();
 async function ler(req, rota) {
   const r = validarRota(rota), ch = (req.usuario?.email || '-') + '|' + r, c = _cache.get(ch);
   if (c && Date.now() - c.em < 90e3) return c.dados;
-  const resp = await axios.get('http://127.0.0.1:' + (process.env.PORT || 3000) + r, { headers: { cookie: req.headers.cookie || '', accept: 'application/json' }, timeout: 60e3, validateStatus: () => true, maxContentLength: 80e6, responseType: 'text', transformResponse: x => x });
+  const resp = await axios.get('http://127.0.0.1:' + (process.env.PORT || 3000) + r, { headers: req.interno ? { 'x-painel-interno': require('./auth').INTERNO, accept: 'application/json' } : { cookie: req.headers.cookie || '', accept: 'application/json' }, timeout: 60e3, validateStatus: () => true, maxContentLength: 80e6, responseType: 'text', transformResponse: x => x });
   if (resp.status >= 400) throw new Error('o painel respondeu ' + resp.status + ' em ' + r + (resp.status === 403 ? ' (sem permissão para este usuário)' : ''));
   let dados; try { dados = JSON.parse(resp.data); } catch (e) { throw new Error('a rota ' + r + ' não devolve dados (JSON)'); }
   _cache.set(ch, { em: Date.now(), dados });
@@ -198,13 +199,13 @@ function custo(u) { const p = PRECO[MODELO] || PRECO['claude-sonnet-5-6']; retur
 function somarUso(usd, tok) { const U = lerJ(ARQ_USO, {}), d = hoje(); U[d] = U[d] || { usd: 0, perguntas: 0, tokens: 0 }; U[d].usd = Math.round((U[d].usd + usd) * 1e5) / 1e5; U[d].perguntas++; U[d].tokens += tok; const ks = Object.keys(U).sort(); while (ks.length > 120) delete U[ks.shift()]; try { fs.writeFileSync(ARQ_USO, JSON.stringify(U)); } catch (e) {} return U[d]; }
 const gastoHoje = () => lerJ(ARQ_USO, {})[hoje()]?.usd || 0;
 
-async function perguntar(req, mensagens) {
+async function perguntar(req, mensagens, extra) {
   if (!ativo()) throw new Error('assistente desligado (falta a chave de API no servidor)');
   if (gastoHoje() >= TETO_DIA) throw new Error('o teto de gasto de hoje do assistente (US$ ' + TETO_DIA.toFixed(2) + ') foi atingido — volta amanhã ou aumente AGENTE_TETO_DIA');
   const msgs = (mensagens || []).filter(m => ['user', 'assistant'].includes(m?.role) && typeof m.content === 'string' && m.content.trim()).slice(-12).map(m => ({ role: m.role, content: m.content.slice(0, 6000) }));
   if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw new Error('envie uma pergunta');
   while (msgs[0].role !== 'user') msgs.shift();
-  const system = [{ type: 'text', text: REGRAS, cache_control: { type: 'ephemeral' } }, { type: 'text', text: 'Hoje é ' + hoje() + ' (horário de Brasília). Usuário: ' + (req.usuario?.nome || req.usuario?.email || 'local') + '.' }];
+  const system = [{ type: 'text', text: REGRAS, cache_control: { type: 'ephemeral' } }, { type: 'text', text: 'Hoje é ' + hoje() + ' (horário de Brasília). Usuário: ' + (req.usuario?.nome || req.usuario?.email || 'local') + '.' + (extra ? '\n' + extra : '') }];
   const uso = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, passos = [];
   let texto = '';
   for (let r = 0; r < MAX_RODADAS; r++) {
@@ -283,12 +284,40 @@ function montar(s){
 }
 })();`;
 
+// ─── Telegram: /consulta <pergunta> no chat dos alertas (acesso total; não depende de computador ligado) ──
+// guarda a conversa de cada chat por 30 min; "/consulta nova" recomeça
+const _tg = new Map();
+const FORMATO_TG = 'A resposta vai para o Telegram: NÃO use tabelas nem títulos com #. Use frases curtas e listas com "- "; negrito só com **texto**. No máximo ~2.500 caracteres.';
+function htmlTg(t) { return String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/^#{1,4} (.*)$/gm, '<b>$1</b>').replace(/^\s*[-*] /gm, '• '); }
+async function telegram(chatId, texto, enviar) {
+  const t = String(texto || '').trim();
+  if (!ativo()) return enviar('🤖 Assistente desligado (falta a chave de API no servidor).');
+  if (!t) return enviar('🤖 Mande a pergunta junto: <code>/consulta quais anúncios da Lufe estão abaixo de 15% de margem?</code>\n<code>/consulta nova</code> recomeça a conversa.');
+  if (/^nova$/i.test(t)) { _tg.delete(String(chatId)); return enviar('🤖 Conversa reiniciada.'); }
+  let c = _tg.get(String(chatId)); if (!c || Date.now() - c.em > 30 * 60e3) c = { h: [] };
+  if (c.ocupado) return enviar('🤖 Ainda estou respondendo a pergunta anterior — aguarde um instante.');
+  c.ocupado = true; c.em = Date.now(); _tg.set(String(chatId), c);
+  c.h.push({ role: 'user', content: t });
+  try {
+    await enviar('🤖 <i>consultando o painel…</i>');
+    const r = await perguntar({ interno: true, headers: {}, usuario: { email: 'telegram:' + chatId, nome: 'Telegram', admin: true } }, c.h, FORMATO_TG);
+    c.h.push({ role: 'assistant', content: r.resposta }); c.h = c.h.slice(-10);
+    const corpo = htmlTg(r.resposta), rod = '\n\n<i>' + r.consultas + ' consulta(s) · US$ ' + r.usd.toFixed(3) + ' · US$ ' + (r.hoje?.usd || 0).toFixed(2) + ' hoje</i>';
+    const partes = []; let resto = corpo;
+    while (resto.length > 3800) { let k = resto.lastIndexOf('\n', 3800); if (k < 1500) k = 3800; partes.push(resto.slice(0, k)); resto = resto.slice(k); }
+    partes.push(resto + rod);
+    for (const p of partes) await enviar('🤖 ' + p);
+  } catch (e) { c.h.pop(); await enviar('🤖 ❌ ' + String(e.message).replace(/[&<>]/g, '')); }
+  finally { c.ocupado = false; c.em = Date.now(); }
+}
+
 function rotas(app) {
   app.get('/agente/status', (req, res) => res.json({ ativo: ativo(), modelo: ativo() ? MODELO : null, tetoDia: TETO_DIA, hoje: lerJ(ARQ_USO, {})[hoje()] || { usd: 0, perguntas: 0 } }));
   app.get('/agente/ui.js', (req, res) => res.type('application/javascript').set('Cache-Control', 'no-cache').send(UI));
   app.get('/agente/log', (req, res) => { if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' }); res.json({ uso: lerJ(ARQ_USO, {}), log: lerJ(ARQ_LOG, []).slice(-100).reverse() }); });
   app.post('/agente/perguntar', require('express').json({ limit: '300kb' }), async (req, res) => {
-    try { res.json(await perguntar(req, req.body?.mensagens)); } catch (e) { res.status(400).json({ erro: e.message }); }
+    if (req.body?.interno && (!require('./auth').ativo() || req.usuario?.admin)) req.interno = true;   // admin: testa o caminho usado pelo Telegram
+    try { res.json(await perguntar(req, req.body?.mensagens, req.body?.interno ? FORMATO_TG : undefined)); } catch (e) { res.status(400).json({ erro: e.message }); }
   });
 }
-module.exports = { rotas, ferramenta, lista, validarRota, REGRAS };
+module.exports = { rotas, ferramenta, lista, validarRota, REGRAS, telegram, htmlTg };

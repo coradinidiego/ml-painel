@@ -15,6 +15,7 @@ const express = require('express');
 const DATA = require('./dados');
 
 const ARQ_USU = path.join(DATA, 'usuarios.json');
+const INTERNO = crypto.randomBytes(24).toString('hex');   // segredo das chamadas internas (não sai do processo)
 const DIAS_SESSAO = 30;
 
 // ─── Usuários ──────────────────────────────────────────────────────────────
@@ -321,6 +322,8 @@ function montar(app) {
   // Tudo abaixo exige login (se o login estiver ativo)
   app.use((req, res, next) => {
     if (!ativo()) { req.usuario = null; return next(); }
+    // chamada do próprio servidor (Assistente pelo Telegram): segredo gerado a cada subida + só de dentro da máquina
+    if (req.headers['x-painel-interno'] === INTERNO && /^(::1|::ffff:127\.0\.0\.1|127\.0\.0\.1)$/.test(req.socket?.remoteAddress || '') && !req.headers['x-forwarded-for']) { req.usuario = { email: 'assistente@interno', nome: 'Assistente', admin: true }; return next(); }
     const u = lerCookie(req);
     if (u) {
       req.usuario = u; marcarAcesso(req, u);
@@ -411,4 +414,4 @@ function montar(app) {
   });
 }
 
-module.exports = { montar, ativo, perfil };
+module.exports = { montar, ativo, perfil, INTERNO };
