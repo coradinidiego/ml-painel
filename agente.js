@@ -30,7 +30,7 @@ const hoje = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
 
 // ─── Rotas do painel que o assistente pode LER ──────────────────────────────
 const ROTAS = [
-  [/^\/ml\/promos\/[012]$/, 'Promoções do Mercado Livre por anúncio (0 Zagodini, 1 Com Amor de Mãe, 2 Lufe). lista "itens": id, titulo, sku, precoAtual, semPromo, atual{preco,custo,tarifa,frete,imposto,lucro,pct=margem %}, ativa{nome,tipo,fim}, catalogo{status winning|competing, ptw=preço para ganhar}, opcoes[]{tipo,nome,status candidate|started|pending,preco,faixa,meliPct,m{lucro,pct}}'],
+  [/^\/ml\/promos\/[012]$/, 'Promoções do Mercado Livre por anúncio (0 Zagodini, 1 Com Amor de Mãe, 2 Lufe). lista "itens": id, titulo, sku, precoAtual, semPromo (true = anúncio sem promoção; é o ÚNICO critério para "sem promoção" — não deduza pela lista opcoes, que pode estar incompleta), emPromo, atual{preco,custo,tarifa,frete,imposto,lucro,pct=margem %}, ativa{nome,tipo,fim}, catalogo{status winning|competing, ptw=preço para ganhar}, opcoes[]{tipo,nome,status candidate|started|pending,preco,faixa,meliPct,m{lucro,pct}}'],
   [/^\/precificacao\/dados$/, 'Precificação por canal. Parâmetro emp=0|1|2. lista "abas" (cada aba tem aba=nome do canal e linhas[]); para as linhas de um canal use lista "abas.linhas" com filtro aba — cada linha: sku, nome, custo, preco, promo, noSite'],
   [/^\/queima-full$/, 'Queima do estoque antigo do Full. lista "itens": idx, id, nome, sku, full (unidades antigas), limite, catalogo, situacao, pergunta, acabou, piso'],
   [/^\/ml\/ads-plano$/, 'Plano diário de ADS do Mercado Livre (falar sempre em ROAS). plano.contas[] por conta; use estrutura para ver os campos'],
