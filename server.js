@@ -33,6 +33,7 @@ app.use('/tv', require('./tv').router); // Painel da TV (expedição)
 app.use('/onedrive', require('./onedrive').router); // planilhas do OneDrive (Microsoft Graph)
 app.use('/shein', require('./shein').router); // SHEIN Open Platform (Autooperação)
 require('./relampago').rotas(app); // Oferta Relâmpago da Shopee automática (1 por dia, só registro)
+require('./agente').rotas(app); // Assistente (Claude pela API) — só consulta; liga com ANTHROPIC_API_KEY
 
 // ─── Cache Shopee ──────────────────────────────────────────────────────────
 // Um estado por loja Shopee (zagodini, mae, lufe)
