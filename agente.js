@@ -184,7 +184,7 @@ O QUE VOCÊ PODE FAZER
 REGRAS DA EMPRESA (use para avaliar e alertar)
 - ADS do Mercado Livre: falar sempre em ROAS, nunca em ACOS. Campanha criada ou alterada há menos de 7 dias está em aprendizagem: não julgar nem sugerir ajuste.
 - Margem = lucro ÷ preço de venda, sem contar o Flex (o Flex é um ganho extra).
-- Mercado Livre e Shopee: preço cheio com 40% de margem; campanhas com margem final de 15% a 20%; campanha do vendedor de reserva com 20%. Nenhum anúncio fica sem promoção.
+- Mercado Livre e Shopee: preço cheio com 40% de margem; campanhas com margem final de 15% a 20%; campanha do vendedor de reserva com 20%. Nenhum anúncio fica sem promoção. Desconto próprio (PRICE_DISCOUNT) e campanha do vendedor (ex.: "Dezembro Janeiro") são a mesma coisa: anúncio com desconto próprio ativo já está coberto, não é pendência.
 - Shopee da Com Amor de Mãe: margem na promoção de no mínimo 10% (exceto itens em queima proposital).
 - Amazon: preço direto no preço final, meta de 15% de margem. SHEIN: 20% de margem; campanhas de marketing só com mais de 15% de margem final.
 - Preço cheio dos anúncios só o Diego altera; para baixar preço usa-se promoção.
