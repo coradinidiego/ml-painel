@@ -210,7 +210,7 @@ async function perguntar(req, mensagens, extra) {
   const uso = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, passos = [];
   let texto = '';
   for (let r = 0; r < MAX_RODADAS; r++) {
-    const resp = await axios.post('https://api.anthropic.com/v1/messages', { model: MODELO, max_tokens: 2500, system, tools: FERRAMENTAS, messages: msgs },
+    const resp = await axios.post('https://api.anthropic.com/v1/messages', { model: MODELO, max_tokens: 6000, system, tools: FERRAMENTAS, messages: msgs },
       { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, timeout: 120e3, validateStatus: () => true });
     if (resp.status >= 400) throw new Error('a API do Claude respondeu ' + resp.status + ': ' + (resp.data?.error?.message || JSON.stringify(resp.data).slice(0, 200)));
     for (const k of Object.keys(uso)) uso[k] += resp.data.usage?.[k] || 0;
@@ -387,10 +387,11 @@ Regras: margem abaixo de 15% só entra como contagem por conta, sem listar, salv
 async function resumoDiario(enviar) {
   if (!ativo()) throw new Error('assistente desligado (falta a chave de API)');
   const F = await fatos(), amz = F._amz; delete F._amz;
-  const resp = await axios.post('https://api.anthropic.com/v1/messages', { model: MODELO, max_tokens: 2000, system: REGRAS.split('\nO QUE VOCÊ PODE FAZER')[0] + '\n' + INSTR_RESUMO, messages: [{ role: 'user', content: 'FATOS:\n' + JSON.stringify(F) }] },
+  const resp = await axios.post('https://api.anthropic.com/v1/messages', { model: MODELO, max_tokens: 8000, system: REGRAS.split('\nO QUE VOCÊ PODE FAZER')[0] + '\n' + INSTR_RESUMO, messages: [{ role: 'user', content: 'FATOS:\n' + JSON.stringify(F) }] },
     { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, timeout: 120e3, validateStatus: () => true });
   if (resp.status >= 400) throw new Error('a API do Claude respondeu ' + resp.status + ': ' + (resp.data?.error?.message || ''));
   const texto = (resp.data.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n').trim(), usd = custo(resp.data.usage || {});
+  if (resp.data.stop_reason === 'max_tokens' || texto.length < 200) throw new Error('resumo incompleto (' + resp.data.stop_reason + ')');
   somarUso(usd, (resp.data.usage?.input_tokens || 0) + (resp.data.usage?.output_tokens || 0));
   if (enviar) {
     const corpo = htmlTg(texto), partes = []; let resto = corpo;
@@ -399,7 +400,7 @@ async function resumoDiario(enviar) {
     for (const p of partes) await require('./telegram').sendTelegram('🤖 ' + p);
     try { fs.writeFileSync(path.join(DATA, 'agente_amz.json'), JSON.stringify(amz)); fs.writeFileSync(ARQ_RES, JSON.stringify({ ultimo: hoje(), em: new Date().toISOString(), usd: r2(usd * 100) / 100, texto })); } catch (e) {}
   }
-  return { texto, usd: Math.round(usd * 1e4) / 1e4, fatos: F, enviado: !!enviar };
+  return { texto, usd: Math.round(usd * 1e4) / 1e4, fatos: F, enviado: !!enviar, parou: resp.data.stop_reason, uso: resp.data.usage, blocos: (resp.data.content || []).map(b => b.type) };
 }
 // agenda: confere a cada 5 min; envia uma vez por dia a partir da hora marcada (até 3 h depois, para não mandar à tarde se o servidor subiu tarde)
 function agendarResumo() {
