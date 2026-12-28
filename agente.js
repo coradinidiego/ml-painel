@@ -11,6 +11,7 @@
  *
  *  Variáveis: ANTHROPIC_API_KEY · AGENTE_MODELO (padrão claude-sonnet-5-6) · AGENTE_TETO_DIA
  *  Telegram: /consulta <pergunta> no chat dos alertas (telegram.js chama agente.telegram) — acesso de administrador.
+ *  Resumo diário: 9h de Brasília no Telegram (fatos calculados aqui, Claude só redige). AGENTE_RESUMO=0 desliga; AGENTE_RESUMO_HORA muda a hora.
  *  Rotas: GET /agente/status · POST /agente/perguntar { mensagens:[{role,content}] } · GET /agente/ui.js · GET /agente/log
  */
 const fs = require('fs');
@@ -311,7 +312,115 @@ async function telegram(chatId, texto, enviar) {
   finally { c.ocupado = false; c.em = Date.now(); }
 }
 
+// ─── Resumo diário automático (Telegram, 9h de Brasília) ────────────────────
+// Os FATOS são calculados aqui, com critério fixo; o Claude só redige e prioriza (não decide o que é problema).
+const ARQ_RES = path.join(DATA, 'agente_resumo.json');
+const HORA_RESUMO = +process.env.AGENTE_RESUMO_HORA || 9;
+const INT = { interno: true, headers: {}, usuario: { email: 'resumo-diario', nome: 'Resumo diário', admin: true } };
+const r2 = n => Math.round((+n || 0) * 100) / 100;
+const tenta = async (f, d = null) => { try { return await f(); } catch (e) { return d ?? { erro: e.message }; } };
+async function fatos() {
+  const F = { data: hoje(), contas: [] }, NOMES = ['Zagodini', 'Com Amor de Mãe', 'Lufe'], LOJA = ['zagodini', 'mae', 'lufe'];
+  const q = await tenta(() => ler(INT, '/queima-full'), {}), emQueima = new Set((q.itens || []).filter(x => !x.acabou).map(x => x.id));
+  F.queimaFull = q.itens ? { emQueima: (q.itens || []).filter(x => !x.acabou).length, unidadesAntigas: (q.itens || []).filter(x => !x.acabou).reduce((s, x) => s + (+x.full || 0), 0),
+    aguardandoOk: (q.itens || []).filter(x => x.pergunta && !x.acabou).map(x => ({ conta: NOMES[x.idx], nome: x.nome, unidades: x.full, situacao: corta(x.situacao, 140) })) } : q;
+  const full = await tenta(() => ler(INT, '/full/plano'), {}), ads = await tenta(() => ler(INT, '/ml/ads-plano'), {});
+  const amzAntes = lerJ(path.join(DATA, 'agente_amz.json'), null), amzAgora = {};
+  for (const idx of [0, 1, 2]) {
+    const C = { conta: NOMES[idx] };
+    // Mercado Livre: margem e promoções
+    C.mercadoLivre = await tenta(async () => {
+      const p = await ler(INT, '/ml/promos/' + idx), its = p.itens || [];
+      if (p.status !== 'pronto' || !its.length) return { aviso: 'lista de promoções ainda carregando' };
+      const linha = x => ({ sku: x.sku, titulo: corta(x.titulo, 50), preco: x.precoAtual, margemPct: x.atual?.pct, lucro: x.atual?.lucro, promocao: x.ativa?.nome || null });
+      const comCusto = its.filter(x => x.atual?.custo > 0 && !emQueima.has(x.id));
+      const neg = comCusto.filter(x => x.atual.lucro < 0).sort((a, b) => a.atual.lucro - b.atual.lucro);
+      const baixa = comCusto.filter(x => x.atual.lucro >= 0 && x.atual.pct < 15).sort((a, b) => a.atual.pct - b.atual.pct);
+      const lim = Date.now() + 3 * 86400e3, vence = its.filter(x => x.saida?.fim && !x.saida.depoisCom && new Date(x.saida.fim).getTime() < lim);
+      const sem = its.filter(x => x.semPromo);
+      return { dadosDe: p.em, anuncios: its.length, semPromocao: { total: sem.length, exemplos: sem.slice(0, 8).map(linha) },
+        comPrejuizo: { total: neg.length, piores: neg.slice(0, 6).map(linha) }, margemAbaixoDe15: { total: baixa.length, menores: baixa.slice(0, 6).map(linha) },
+        promocaoVenceEm3DiasSemOutraDepois: { total: vence.length, exemplos: vence.slice(0, 6).map(x => ({ ...linha(x), fim: String(x.saida.fim).slice(0, 10), precoDepois: x.saida.precoDepois })) } };
+    });
+    // Full: ruptura (cobertura < 7 dias, com estoque no depósito para enviar)
+    C.full = await tenta(async () => {
+      const c = (full.plano?.contas || []).find(y => y.idx === idx); if (!c) return { aviso: 'sem plano do Full para esta conta' };
+      const dias = Math.max(1, Math.round((new Date(c.periodo.fim) - new Date(c.periodo.ini)) / 86400e3) || 30);
+      const rup = (c.reposicao || []).filter(x => x.q > 0 && x.geral > 0).map(x => ({ sku: x.sku, nome: corta(x.nome, 45), noFull: (+x.full || 0) + (+x.transf || 0), vendasPeriodo: x.q, estoqueGeral: x.geral, coberturaDias: Math.round(((+x.full || 0) + (+x.transf || 0)) / (x.q / dias)) })).filter(x => x.coberturaDias < 7).sort((a, b) => b.vendasPeriodo - a.vendasPeriodo);
+      return { periodoDias: dias, coberturaMenorQue7Dias: { total: rup.length, zerados: rup.filter(x => !x.noFull).length, maisVendidos: rup.slice(0, 8) } };
+    });
+    // ADS (sempre em ROAS)
+    C.ads = await tenta(async () => {
+      const c = (ads.plano?.contas || []).find(y => y.idx === idx); if (!c) return { aviso: 'sem plano de ADS para esta conta' };
+      const r = c.resumo || {}, tipos = {}; for (const x of c.recs || []) tipos[x.tipo] = (tipos[x.tipo] || 0) + 1;
+      return { planoDe: ads.plano.em, ultimos7dias: { gasto: r2(r.custo7), vendas: r2(r.vendas7), roas: r.custo7 > 0 ? r2(r.vendas7 / r.custo7) : null, lucro: r2(r.lucro7) }, desperdicio15dias: r2(r.desperdicio15), campanhasEmAprendizagem: (c.aprendizagem || []).length,
+        acoesSugeridas: { total: (c.recs || []).length, porTipo: tipos, principais: (c.recs || []).slice(0, 5).map(x => ({ sku: x.sku, titulo: corta(x.titulo, 45), tipo: x.tipo, motivo: corta(x.motivo, 160) })) } };
+    });
+    // Amazon: erros novos em relação ao resumo anterior
+    C.amazon = await tenta(async () => {
+      const a = await ler(INT, '/amazon/problemas?loja=' + LOJA[idx] + '&sev=ERROR'), cur = {};
+      for (const it of a.items || []) for (const i of (it.issues || []).filter(i => i.severity === 'ERROR')) cur[it.sku + '|' + i.code] = corta(i.message, 110);
+      amzAgora[LOJA[idx]] = cur;
+      const antes = amzAntes?.[LOJA[idx]];
+      const novos = antes ? Object.keys(cur).filter(k => !(k in antes)) : [];
+      return { anunciosComErro: new Set(Object.keys(cur).map(k => k.split('|')[0])).size, errosNovosDesdeOntem: antes ? novos.map(k => ({ sku: k.split('|')[0], codigo: k.split('|')[1], mensagem: cur[k] })).slice(0, 8) : 'primeira leitura (sem comparação)' };
+    });
+    // Vendas do Mercado Livre
+    C.vendasMercadoLivre = await tenta(async () => {
+      const d = await ler(INT, '/dashboard/' + idx), h = d.hoje || {};
+      return { ontem: { pedidos: h.ontemDia?.n, faturamento: r2(h.ontemDia?.fat) }, hojeAte: h.ateHora, hoje: { pedidos: h.n, faturamento: r2(h.fat) }, variacaoFaturamentoContraOntemMesmaHoraPct: h.varFat };
+    });
+    F.contas.push(C);
+  }
+  F._amz = amzAgora;
+  return F;
+}
+const INSTR_RESUMO = `Você escreve o RESUMO DIÁRIO do painel para o Diego e a esposa lerem no Telegram, de manhã.
+Receberá um JSON de FATOS já calculados pelo painel com critério fixo. Use SOMENTE esses fatos: não invente número, não recalcule critérios e não crie alerta que não esteja nos fatos.
+Formato: sem tabelas e sem títulos com #; frases curtas; listas com "- "; negrito só com **texto**; no máximo ~2.800 caracteres.
+Estrutura:
+1. Primeira linha: "**Resumo de <data>**" e, em uma frase, o que mais pede atenção hoje (ou "nada urgente").
+2. "**Precisa de ação**": só itens que exigem decisão ou correção, do mais importante ao menos (queima do Full aguardando OK, anúncio com prejuízo, sem promoção, promoção vencendo sem outra depois, ruptura no Full dos mais vendidos, erro novo na Amazon, ação de ADS). Cite conta, SKU e número. Se um bloco vier com "erro" ou "aviso", diga em uma linha que aquele dado não estava disponível.
+3. "**Vendas no Mercado Livre**": ontem e hoje até a hora informada, por conta, e o total.
+4. "**ADS**": ROAS dos últimos 7 dias por conta (sempre ROAS, nunca ACOS) e quantas ações o plano sugere.
+Regras: margem abaixo de 15% só entra como contagem por conta, sem listar, salvo prejuízo. Não repita o mesmo item em dois blocos. Itens da queima do Full com prejuízo aprovado não são alerta. Desconto próprio conta como campanha do vendedor. Termine com: "Para detalhar: /consulta <pergunta>".`;
+async function resumoDiario(enviar) {
+  if (!ativo()) throw new Error('assistente desligado (falta a chave de API)');
+  const F = await fatos(), amz = F._amz; delete F._amz;
+  const resp = await axios.post('https://api.anthropic.com/v1/messages', { model: MODELO, max_tokens: 2000, system: REGRAS.split('\nO QUE VOCÊ PODE FAZER')[0] + '\n' + INSTR_RESUMO, messages: [{ role: 'user', content: 'FATOS:\n' + JSON.stringify(F) }] },
+    { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, timeout: 120e3, validateStatus: () => true });
+  if (resp.status >= 400) throw new Error('a API do Claude respondeu ' + resp.status + ': ' + (resp.data?.error?.message || ''));
+  const texto = (resp.data.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n').trim(), usd = custo(resp.data.usage || {});
+  somarUso(usd, (resp.data.usage?.input_tokens || 0) + (resp.data.usage?.output_tokens || 0));
+  if (enviar) {
+    const corpo = htmlTg(texto), partes = []; let resto = corpo;
+    while (resto.length > 3800) { let k = resto.lastIndexOf('\n', 3800); if (k < 1500) k = 3800; partes.push(resto.slice(0, k)); resto = resto.slice(k); }
+    partes.push(resto);
+    for (const p of partes) await require('./telegram').sendTelegram('🤖 ' + p);
+    try { fs.writeFileSync(path.join(DATA, 'agente_amz.json'), JSON.stringify(amz)); fs.writeFileSync(ARQ_RES, JSON.stringify({ ultimo: hoje(), em: new Date().toISOString(), usd: r2(usd * 100) / 100, texto })); } catch (e) {}
+  }
+  return { texto, usd: Math.round(usd * 1e4) / 1e4, fatos: F, enviado: !!enviar };
+}
+// agenda: confere a cada 5 min; envia uma vez por dia a partir da hora marcada (até 3 h depois, para não mandar à tarde se o servidor subiu tarde)
+function agendarResumo() {
+  if (!process.env.DATA_DIR) return;   // só na nuvem
+  let rodando = false;
+  setInterval(async () => {
+    if (rodando || !ativo() || process.env.AGENTE_RESUMO === '0') return;
+    const agora = new Date(Date.now() - 3 * 3600e3), h = agora.getUTCHours();
+    if (h < HORA_RESUMO || h >= HORA_RESUMO + 3 || lerJ(ARQ_RES, {}).ultimo === hoje()) return;
+    rodando = true;
+    try { await resumoDiario(true); } catch (e) { console.warn('[agente/resumo]', e.message); try { fs.writeFileSync(ARQ_RES, JSON.stringify({ ...lerJ(ARQ_RES, {}), erro: e.message, erroEm: new Date().toISOString() })); } catch (x) {} }
+    finally { rodando = false; }
+  }, 5 * 60e3).unref?.();
+}
+
 function rotas(app) {
+  agendarResumo();
+  const soAdmin = (req, res) => { if (require('./auth').ativo() && !req.usuario?.admin) { res.status(403).json({ erro: 'só admin' }); return false; } return true; };
+  // admin: gera o resumo agora (?enviar=1 manda no Telegram; sem isso só mostra)
+  app.post('/agente/resumo', async (req, res) => { if (!soAdmin(req, res)) return; try { res.json(await resumoDiario(req.query.enviar === '1')); } catch (e) { res.status(400).json({ erro: e.message }); } });
+  app.get('/agente/resumo', (req, res) => { if (!soAdmin(req, res)) return; res.json({ hora: HORA_RESUMO, ...lerJ(ARQ_RES, {}) }); });
   app.get('/agente/status', (req, res) => res.json({ ativo: ativo(), modelo: ativo() ? MODELO : null, tetoDia: TETO_DIA, hoje: lerJ(ARQ_USO, {})[hoje()] || { usd: 0, perguntas: 0 } }));
   app.get('/agente/ui.js', (req, res) => res.type('application/javascript').set('Cache-Control', 'no-cache').send(UI));
   app.get('/agente/log', (req, res) => { if (require('./auth').ativo() && !req.usuario?.admin) return res.status(403).json({ erro: 'só admin' }); res.json({ uso: lerJ(ARQ_USO, {}), log: lerJ(ARQ_LOG, []).slice(-100).reverse() }); });
