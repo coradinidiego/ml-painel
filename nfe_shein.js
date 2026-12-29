@@ -19,6 +19,7 @@ const DATA = require('./dados');
 const bling = require('./bling');
 
 const EMP = [{ id: 'zagodini', nome: 'Zagodini', idx: 0 }, { id: 'mae', nome: 'Com Amor de Mãe', idx: 1 }];
+const LUFE = { id: 'lufe', nome: 'Magazine Lufe', tiny: true };   // Lufe usa o Tiny: só mostra o que está pendente (a emissão é feita no Tiny)
 const DIAS = 10;
 const ARQ = path.join(DATA, 'apuracao_cache', 'nfe_shein.json');
 const ler = (f, d) => { try { return JSON.parse(fs.readFileSync(f)); } catch (e) { return d; } };
@@ -82,7 +83,7 @@ async function listar() {
     if (j) { j.naShein = true; j.motivoShein = x.motivoShein; continue; }
     pend.push(x);
   }
-  for (const p of pend) if (!p.erro) p.motivo = !p.id ? 'pedido não encontrado no Bling' : !p.nota ? 'sem nota no Bling' : p.autorizada ? 'nota autorizada no Bling, mas pendente na SHEIN (upload da NF-e)' : 'nota ' + (p.sitNota || 'não autorizada') + ' no Bling';
+  for (const p of pend) if (!p.erro && !p.tiny) p.motivo = !p.id ? 'pedido não encontrado no Bling' : !p.nota ? 'sem nota no Bling' : p.autorizada ? 'nota autorizada no Bling, mas pendente na SHEIN (upload da NF-e)' : 'nota ' + (p.sitNota || 'não autorizada') + ' no Bling';
   S.pendentes = pend;
   S.listadoEm = new Date().toISOString();
   salvar();
@@ -99,14 +100,16 @@ async function situacaoNota(p) {
 // SHEIN: pedidos dos últimos DIAS dias ainda a processar/enviar com invoiceStatus 2 (NF-e pendente na plataforma)
 async function pendentesNaShein() {
   const shein = require('./shein'), out = [];
-  for (const E of EMP) {
+  for (const E of [...EMP, LUFE]) {
     if (!shein.autorizada(E.id)) continue;
+    try {
     const L = (await shein.listarPedidos(E.id, new Date(Date.now() - DIAS * 864e5), new Date())).filter(x => [1, 2].includes(x.st));
     for (let i = 0; i < L.length; i += 30) {
       const d = await shein.api(E.id, '/open-api/order/order-detail', { orderNoList: L.slice(i, i + 30).map(x => x.num) });
       for (const o of (Array.isArray(d.info) ? d.info : [])) {
         if (Number(o.invoiceStatus) !== 2) continue;
         const x = { emp: E.id, empresa: E.nome, idx: E.idx, numeroLoja: o.orderNo, naShein: true, motivoShein: (o.unProcessReason || []).join(','), total: +o.productTotalPrice || 0, data: shein.deCn(o.orderTime) };
+        if (E.tiny) { await pedidoNoTiny(x); out.push(x); continue; }
         try {   // pedido e nota no Bling
           const c = bling.client(E.idx), b = (await req(c, 'get', '/pedidos/vendas', { params: { 'numerosLojas[]': o.orderNo } })).data?.data?.[0];
           if (b) {
@@ -120,8 +123,21 @@ async function pendentesNaShein() {
       }
       await delay(400);
     }
+    } catch (e) { out.push({ emp: E.id, empresa: E.nome, erro: 'consulta da SHEIN: ' + e.message }); }
   }
   return out;
+}
+// Lufe: situação do pedido no Tiny (sem `id`: o painel não emite nota pelo Tiny)
+async function pedidoNoTiny(x) {
+  x.tiny = true;
+  try {
+    const r = await require('./tiny').chamar('pedidos.pesquisa.php', { numeroEcommerce: x.numeroLoja });
+    const p = (r.pedidos || []).map(y => y.pedido).filter(y => y && String(y.numero_ecommerce) === String(x.numeroLoja))
+      .sort((a, b) => /cancelado/i.test(a.situacao) - /cancelado/i.test(b.situacao))[0];
+    if (p) Object.assign(x, { numero: p.numero, cliente: p.nome || '', motivo: `no Tiny: ${p.situacao} — nota ainda pendente na SHEIN` });
+    else x.motivo = 'pedido não entrou no Tiny — importar e emitir a nota';
+  } catch (e) { x.motivo = 'não deu para consultar o Tiny: ' + e.message; }
+  await delay(1000);
 }
 
 async function emitir(p, por) {

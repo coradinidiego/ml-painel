@@ -523,7 +523,14 @@ async function atrasadosSheinApi(emp, linhas) {
   for (const n of nums) {
     const P = C[n]; if (!P || !SHEIN_ABERTOS.has(P.st)) continue;
     const lim = P.prazoEntrega || P.prazoEnvio;
-    if (lim && Date.parse(lim) < agora) extra.push({ tipo: '_alerta', canal: 'Shein', prazo: 'atrasado', num: n, sheinApi: true });
+    const venc = !!lim && Date.parse(lim) < agora;
+    // fora do ERP (ou já baixado lá) e com a NF-e ainda pendente na SHEIN: conta em Emitir NF, vencido ou não
+    if (P.nfPendente && [1, 2].includes(P.st)) {
+      extra.push({ tipo: 'emitirNF', canal: 'Shein', prazo: venc ? 'atrasado' : 'hoje', num: n, sheinApi: true, foraErp: true,
+        ...(P.pago ? { criado: Math.floor(Date.parse(P.pago) / 1000) } : {}), ...(lim ? { limiteColeta: lim } : {}) });
+      continue;
+    }
+    if (venc) extra.push({ tipo: '_alerta', canal: 'Shein', prazo: 'atrasado', num: n, sheinApi: true });
   }
   return extra.length ? [...linhas, ...extra] : linhas;
 }
