@@ -243,13 +243,13 @@ async function coletarBling(e, cache) {
       const d = await blingGet(c, `/nfe?limite=100&pagina=${pagina}&tipo=0&dataEmissaoInicial=${d60}%2000:00:00`); await delay(340);
       for (const n of d?.data || []) if (NF_AUTORIZADA.has(Number(n.situacao))) { const k = soDig(n.contato?.numeroDocumento); if (k) (entradas.get(k) || entradas.set(k, []).get(k)).push(n); }
       if ((d?.data || []).length < 100) break;
-    } } catch (er) {}
+    } } catch (er) { throw new Error('não consegui ler as notas de entrada (devolução) no Bling — sem elas a lista apontaria nota que já tem devolução: ' + er.message); }
   const temDevolucao = async nf => {   // entrada do mesmo cliente, depois da venda, com o mesmo valor
     const L = entradas.get(soDig(nf?.contato?.numeroDocumento)) || [];
     for (const n of L) {
       if (nf.dataEmissao && n.dataEmissao < nf.dataEmissao) continue;
       let v = cache['e' + n.id];
-      if (v === undefined) { const d = (await blingGet(c, '/nfe/' + n.id))?.data; await delay(340); v = cache['e' + n.id] = +d?.valorNota || 0; }
+      if (!v) { const d = (await blingGet(c, '/nfe/' + n.id))?.data; await delay(340); v = +d?.valorNota || 0; if (v) cache['e' + n.id] = v; }   // 0 = leitura falhou (limite do Bling): não guarda, para tentar de novo na próxima rodada
       if (Math.abs(v - (+nf.valorNota || 0)) < 0.05) return true;
     }
     return false;
@@ -259,7 +259,7 @@ async function coletarBling(e, cache) {
     for (const n of entradas.get(d.doc) || []) {
       if (d.emissao && n.dataEmissao && new Date(n.dataEmissao.replace(' ', 'T') + '-03:00').toISOString() < d.emissao) continue;
       let v = cache['e' + n.id];
-      if (v === undefined) { const x = (await blingGet(c, '/nfe/' + n.id))?.data; await delay(340); v = cache['e' + n.id] = +x?.valorNota || 0; }
+      if (!v) { const x = (await blingGet(c, '/nfe/' + n.id))?.data; await delay(340); v = +x?.valorNota || 0; if (v) cache['e' + n.id] = v; }
       if (Math.abs(v - (+d.valorNf || +d.valor || 0)) < 0.05) return true;
     }
     return false;
