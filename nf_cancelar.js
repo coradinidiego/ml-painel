@@ -238,12 +238,19 @@ async function coletarBling(e, cache) {
   const desde = iso(new Date(Date.now() - DIAS * 864e5));
   // notas de entrada (devolução) dos últimos 60 dias, por documento do cliente
   const entradas = new Map();
-  try { const d60 = iso(new Date(Date.now() - 60 * 864e5));
-    for (let pagina = 1; pagina <= 20; pagina++) {
-      const d = await blingGet(c, `/nfe?limite=100&pagina=${pagina}&tipo=0&dataEmissaoInicial=${d60}%2000:00:00`); await delay(340);
-      for (const n of d?.data || []) if (NF_AUTORIZADA.has(Number(n.situacao))) { const k = soDig(n.contato?.numeroDocumento); if (k) (entradas.get(k) || entradas.set(k, []).get(k)).push(n); }
-      if ((d?.data || []).length < 100) break;
-    } } catch (er) { throw new Error('não consegui ler as notas de entrada (devolução) no Bling — sem elas a lista apontaria nota que já tem devolução: ' + er.message); }
+  // O Bling só devolve 30 dias a partir da data inicial (sem data final vinha 31/10–30/11 e as devoluções recentes nunca apareciam):
+  // lê em duas janelas de 30 dias, sempre com data inicial e final.
+  try {
+    const vistos = new Set();
+    for (let w = 0; w < 2; w++) {
+      const ini = iso(new Date(Date.now() - 30 * (w + 1) * 864e5)), fim = iso(new Date(Date.now() - 30 * w * 864e5 + (w ? -864e5 : 864e5)));
+      for (let pagina = 1; pagina <= 40; pagina++) {
+        const d = await blingGet(c, `/nfe?limite=100&pagina=${pagina}&tipo=0&dataEmissaoInicial=${ini}%2000:00:00&dataEmissaoFinal=${fim}%2023:59:59`); await delay(340);
+        for (const n of d?.data || []) if (!vistos.has(n.id) && NF_AUTORIZADA.has(Number(n.situacao))) { vistos.add(n.id); const k = soDig(n.contato?.numeroDocumento); if (k) (entradas.get(k) || entradas.set(k, []).get(k)).push(n); }
+        if ((d?.data || []).length < 100) break;
+      }
+    }
+  } catch (er) { throw new Error('não consegui ler as notas de entrada (devolução) no Bling — sem elas a lista apontaria nota que já tem devolução: ' + er.message); }
   const temDevolucao = async nf => {   // entrada do mesmo cliente, depois da venda, com o mesmo valor
     const L = entradas.get(soDig(nf?.contato?.numeroDocumento)) || [];
     for (const n of L) {
