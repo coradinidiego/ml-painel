@@ -1,5 +1,5 @@
 /**
- * Assistente do painel (Claude pela API da Anthropic) — SÓ CONSULTA.
+ * Assistente do painel (Claude pela API da Anthropic) — consulta + ações de ATUALIZAÇÃO do painel (não altera sites nem ERP).
  *
  *  - Liga sozinho quando existe ANTHROPIC_API_KEY nas variáveis de ambiente (sem a chave, a aba não aparece).
  *  - O modelo recebe duas ferramentas de LEITURA sobre as rotas GET do próprio painel (lista fechada em ROTAS):
@@ -129,7 +129,46 @@ function forma(v, prof) {
   return typeof v === 'string' ? 'texto' : typeof v === 'number' ? 'número' : typeof v;
 }
 
+// ─── Ações de ATUALIZAÇÃO (lista fechada): só mandam o painel reler os dados nos sites/ERP. Não mudam preço, promoção,
+// estoque nem cadastro em lugar nenhum — é o mesmo que clicar nos botões "Atualizar" das abas.
+const TRES = p => [0, 1, 2].map(i => p.replace('{i}', i)), LOJAS3 = p => ['zagodini', 'mae', 'lufe'].map(l => p.replace('{l}', l));
+const ATUALIZAR = {
+  mercado_livre: { desc: 'anúncios, catálogo e perguntas do Mercado Livre (3 contas)', chamadas: TRES('GET /recarregar/{i}') },
+  promocoes: { desc: 'promoções e margens do Mercado Livre (3 contas; leva alguns minutos)', chamadas: TRES('POST /ml/promos/{i}/recarregar') },
+  vendas: { desc: 'dashboard de vendas do Mercado Livre (3 contas)', chamadas: TRES('POST /dashboard/{i}/atualizar') },
+  shopee: { desc: 'Shopee (3 lojas)', chamadas: LOJAS3('GET /shopee/recarregar?loja={l}') },
+  amazon: { desc: 'anúncios da Amazon (3 lojas)', chamadas: LOJAS3('POST /amazon/anuncios/atualizar?loja={l}') },
+  ads: { desc: 'plano de ADS do Mercado Livre', chamadas: ['GET /ml/ads-plano?recalcular=1'] },
+  full: { desc: 'plano de envio ao Full', chamadas: ['POST /full/plano/rodar'] },
+  estoque: { desc: 'comparação de estoque ERP x sites', chamadas: ['POST /inicio/estoque/atualizar'] },
+  notas: { desc: 'NF-e para cancelar, rejeitadas e notas de Shopee/SHEIN', chamadas: ['POST /nfcancelar/atualizar', 'POST /nfe-rejeitadas/atualizar', 'POST /nfe-shein/atualizar', 'POST /nfe-shopee/atualizar'] },
+  posvenda: { desc: 'pós-venda (reclamações e devoluções)', chamadas: ['POST /posvenda/atualizar'] },
+  queima_full: { desc: 'rodar agora a rotina da queima do Full (a mesma que roda sozinha a cada 30 min, com as regras já definidas)', chamadas: ['POST /queima-full/rodar'] },
+};
+const _ultAtual = {};   // parte -> quando foi disparada (evita disparar a mesma atualização várias vezes seguidas)
+async function atualizarPainel(req, partes) {
+  let L = [].concat(partes || []).map(x => String(x).toLowerCase());
+  if (!L.length || L.includes('tudo')) L = Object.keys(ATUALIZAR).filter(k => k !== 'queima_full');
+  const cab = req.interno ? { 'x-painel-interno': require('./auth').INTERNO } : { cookie: req.headers.cookie || '' }, out = [];
+  for (const k of L) {
+    const A = ATUALIZAR[k]; if (!A) { out.push({ parte: k, erro: 'parte desconhecida; use: tudo, ' + Object.keys(ATUALIZAR).join(', ') }); continue; }
+    if (_ultAtual[k] && Date.now() - _ultAtual[k] < 3 * 60e3) { out.push({ parte: k, situacao: 'já disparada há menos de 3 minutos — ainda carregando' }); continue; }
+    const falhas = [];
+    for (const c of A.chamadas) {
+      const [m, rota] = c.split(' ');
+      try { const r = await axios({ method: m, url: 'http://127.0.0.1:' + (process.env.PORT || 3000) + rota, headers: { ...cab, accept: 'application/json' }, timeout: 30e3, validateStatus: () => true });
+        if (r.status >= 400) falhas.push(rota + ' → ' + r.status + (r.status === 403 ? ' (só administrador)' : '')); }
+      catch (e) { falhas.push(rota + ' → ' + e.message); }
+    }
+    if (falhas.length < A.chamadas.length) _ultAtual[k] = Date.now();
+    out.push({ parte: k, oQue: A.desc, situacao: !falhas.length ? 'atualização disparada' : falhas.length < A.chamadas.length ? 'disparada em parte' : 'não disparou', falhas: falhas.length ? falhas : undefined });
+  }
+  _cache.clear();
+  return JSON.stringify({ resultado: out, observacao: 'As atualizações rodam em segundo plano no servidor e levam de 1 a 10 minutos; os dados novos aparecem no painel e nas próximas consultas quando terminarem.' });
+}
+
 async function ferramenta(req, nome, a) {
+  if (nome === 'atualizar_painel') return atualizarPainel(req, a.partes);
   if (nome === 'estrutura') {
     const d = await ler(req, a.rota), alvo = a.caminho ? lista(d, a.caminho) : d;
     const ex = Array.isArray(alvo) ? alvo.find(x => x != null) : alvo;
@@ -158,6 +197,8 @@ async function ferramenta(req, nome, a) {
 }
 
 const FERRAMENTAS = [
+  { name: 'atualizar_painel', description: 'Manda o painel reler os dados nos marketplaces e no ERP (o mesmo que os botões "Atualizar"). Não altera preço, promoção, estoque nem cadastro. Use quando o usuário pedir para atualizar/recarregar o painel ou uma parte dele. Partes: tudo, ' + Object.entries(ATUALIZAR).map(([k, v]) => k + ' (' + v.desc + ')').join('; ') + '. "tudo" não inclui queima_full.',
+    input_schema: { type: 'object', properties: { partes: { type: 'array', items: { type: 'string', enum: ['tudo', ...Object.keys(ATUALIZAR)] } } }, required: ['partes'] } },
   { name: 'estrutura', description: 'Mostra o formato (campos e tipos) e um exemplo do JSON de uma rota de leitura do painel. Use antes de consultar uma rota cujos campos você ainda não conhece. "caminho" opcional aponta para uma lista interna (ex.: "plano.contas").',
     input_schema: { type: 'object', properties: { rota: { type: 'string', description: 'Rota do painel com parâmetros, ex.: /ml/promos/1 ou /precificacao/dados?emp=2' }, caminho: { type: 'string' } }, required: ['rota'] } },
   { name: 'consultar', description: 'Lê uma lista do JSON de uma rota do painel e devolve só o que interessa: filtra, ordena, conta, soma e escolhe campos. Caminhos usam ponto (ex.: "atual.pct"). Ao descer por listas aninhadas em "lista" (ex.: "abas.linhas"), os campos simples do nível de cima ficam disponíveis como "_pai.campo". Filtro "contem" ignora acentos e maiúsculas. Sempre peça só os campos necessários e um limite pequeno.',
@@ -177,7 +218,9 @@ EMPRESAS E CONTAS
 - Canais: Mercado Livre, Shopee, Amazon, SHEIN, TikTok Shop. Nas rotas da Amazon/Shopee/SHEIN a loja é zagodini, mae ou lufe.
 
 O QUE VOCÊ PODE FAZER
-- Só CONSULTAR os dados do painel pelas ferramentas "estrutura" e "consultar". Você NÃO altera nada (preço, promoção, estoque, ADS, cadastro). Se pedirem uma alteração, diga que nesta versão você só consulta, mostre o que encontrou e o que seria feito, e oriente a fazer na aba correspondente do painel.
+- CONSULTAR os dados do painel pelas ferramentas "estrutura" e "consultar".
+- ATUALIZAR o painel pela ferramenta "atualizar_painel" quando pedirem ("atualiza o painel", "recarrega as promoções", "roda a queima"): dispare, diga em uma lista curta o que foi disparado e que leva alguns minutos. Não consulte os dados logo em seguida esperando vê-los novos.
+- Você NÃO altera preço, promoção, estoque, ADS nem cadastro em nenhum site ou ERP. Se pedirem uma alteração dessas, diga que ainda não faz isso, mostre o que encontrou e o que seria feito, e oriente a fazer na aba correspondente do painel ou pedir na conversa com o Claude.
 - Nunca invente número: tudo vem das ferramentas. Se a rota não trouxer o dado, diga que não encontrou. Se a ferramenta devolver erro de permissão, diga que o usuário não tem acesso a essa parte.
 - Os dados são um retrato do último carregamento do painel (cada rota tem a sua data); cite a data quando for relevante.
 - Para perguntas sobre "todas as empresas", consulte as três contas.
@@ -258,14 +301,14 @@ function montar(s){
   b.style.cssText='position:fixed;right:18px;bottom:18px;z-index:9998;background:#1b2d45;color:#ffd60a;border:0;border-radius:22px;padding:10px 16px;font:600 13px -apple-system,sans-serif;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.3)';
   var g=document.createElement('div'); g.id='ag-gaveta';
   g.style.cssText='position:fixed;right:18px;bottom:18px;z-index:9999;width:min(480px,calc(100vw - 36px));height:min(640px,calc(100vh - 36px));background:#fff;border-radius:12px;box-shadow:0 6px 28px rgba(0,0,0,.35);display:none;flex-direction:column;font:13px -apple-system,sans-serif;color:#263238;overflow:hidden';
-  g.innerHTML='<div style="background:#1b2d45;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:8px"><b style="flex:1">🤖 Assistente <span style="font-weight:400;color:#b0bec5;font-size:11px">só consulta</span></b><a id="ag-novo" style="color:#ffd60a;cursor:pointer;font-size:12px">nova conversa</a><a id="ag-x" style="color:#fff;cursor:pointer;font-size:18px;line-height:1">×</a></div>'+
+  g.innerHTML='<div style="background:#1b2d45;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:8px"><b style="flex:1">🤖 Assistente <span style="font-weight:400;color:#b0bec5;font-size:11px">consulta e atualização</span></b><a id="ag-novo" style="color:#ffd60a;cursor:pointer;font-size:12px">nova conversa</a><a id="ag-x" style="color:#fff;cursor:pointer;font-size:18px;line-height:1">×</a></div>'+
     '<div id="ag-msgs" style="flex:1;overflow-y:auto;padding:12px;background:#f5f7f9"></div>'+
     '<div id="ag-rod" style="padding:2px 12px;font-size:10.5px;color:#90a4ae;background:#f5f7f9"></div>'+
     '<div style="display:flex;gap:6px;padding:10px;border-top:1px solid #e0e0e0"><textarea id="ag-in" rows="2" placeholder="Pergunte sobre promoções, margens, Full, ADS, precificação…" style="flex:1;resize:none;border:1px solid #cfd8dc;border-radius:8px;padding:7px;font:13px -apple-system,sans-serif"></textarea><button id="ag-env" style="background:#1b2d45;color:#fff;border:0;border-radius:8px;padding:0 14px;cursor:pointer;font-weight:600">Enviar</button></div>';
   document.body.appendChild(b); document.body.appendChild(g);
   var M=g.querySelector('#ag-msgs'), I=g.querySelector('#ag-in'), R=g.querySelector('#ag-rod');
   function bolha(quem,html){ var d=document.createElement('div'); d.style.cssText='margin:0 0 10px;display:flex;'+(quem==='user'?'justify-content:flex-end':''); d.innerHTML='<div style="max-width:92%;padding:8px 11px;border-radius:10px;line-height:1.45;'+(quem==='user'?'background:#1b2d45;color:#fff':'background:#fff;border:1px solid #e0e0e0')+'">'+html+'</div>'; M.appendChild(d); M.scrollTop=M.scrollHeight; return d; }
-  function inicio(){ M.innerHTML=''; H=[]; bolha('assistant','Olá! Consulto os dados do painel para você. Exemplos:<br>• Quais anúncios da Com Amor de Mãe estão com margem abaixo de 15% no Mercado Livre?<br>• Como está a queima do Full?<br>• Quantos anúncios sem promoção em cada conta?<br>• Qual o preço e o custo do SKU 1288 na Amazon?'); }
+  function inicio(){ M.innerHTML=''; H=[]; bolha('assistant','Olá! Consulto os dados do painel e mando atualizar quando você pedir. Exemplos:<br>• Quais anúncios da Com Amor de Mãe estão com margem abaixo de 15% no Mercado Livre?<br>• Como está a queima do Full?<br>• Quantos anúncios sem promoção em cada conta?<br>• Qual o preço e o custo do SKU 1288 na Amazon?<br>• Atualiza todo o painel.'); }
   inicio();
   b.onclick=function(){ g.style.display='flex'; b.style.display='none'; I.focus(); };
   g.querySelector('#ag-x').onclick=function(){ g.style.display='none'; b.style.display=''; };
